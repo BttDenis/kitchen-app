@@ -44,7 +44,8 @@ bash deploy/deploy.sh
 4. Пароль: `caddy hash-password` → `/etc/caddy/kitchen.env` (chmod 600, см. `deploy/kitchen.env.example`),
    `deploy/caddy-kitchen.conf` → `/etc/systemd/system/caddy.service.d/kitchen.conf`,
    `deploy/Caddyfile` → `/etc/caddy/Caddyfile`, `systemctl daemon-reload && systemctl restart caddy`.
-5. ufw: `allow 22/tcp` **первым**, затем `80/tcp`, `443/tcp`, `ufw enable`.
+5. Смена пароля: `ssh -t root@46.101.183.73 kitchen-set-password` (скрипт `deploy/kitchen-set-password.sh` → `/usr/local/sbin/kitchen-set-password`).
+6. ufw: `allow 22/tcp` **первым**, затем `80/tcp`, `443/tcp`, `ufw enable`.
 
 ## Правила для периодических задач
 
