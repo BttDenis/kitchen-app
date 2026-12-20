@@ -40,6 +40,7 @@ DigitalOcean, Франкфурт. `ssh root@46.101.183.73` (по ключу). Ub
 | HTTPS | https://46-101-183-73.sslip.io (Let's Encrypt, basic auth) |
 | ufw | allow 22/tcp, 80/tcp, 443/tcp; остальное deny incoming |
 | Пакеты | caddy, sqlite3, python3-venv |
+| Секрет MCP | `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600) |
 
 ## После установки (2026-12-20, 12:57)
 
@@ -49,3 +50,11 @@ DigitalOcean, Франкфурт. `ssh root@46.101.183.73` (по ключу). Ub
 - Таймеры картинга enabled/active, расписание не менялось.
 - Пробный бэкап прошёл: `/home/kitchen/backups/kitchen-*.db.gz`.
 - Исходный Caddyfile сохранён как `/etc/caddy/Caddyfile.dist`.
+
+## Этап 2 (2026-12-20, 13:25)
+
+- Caddy: `/mcp`, `/mcp/*` без basic auth (токен проверяет приложение), остальное под basic auth; токен в логах
+  заменяется на `REDACTED`. Предыдущий Caddyfile — `/etc/caddy/Caddyfile.stage1`.
+- `kitchen.service` с MCP: ~60 MB по cgroup (RSS ~80 MB), лимит 200 MB; available ~580 MB.
+- Импорт планера выполнен: 79 продуктов (19 с остатками), 11 рецептов (131 строка ингредиентов), 11 записей плана
+  (1 приготовлена), 1 доп. покупка, 2 человека.

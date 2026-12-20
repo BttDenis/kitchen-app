@@ -8,7 +8,7 @@ HOST=${KITCHEN_HOST:-root@46.101.183.73}
 cd "$(dirname "$0")/.."
 
 echo "==> upload code"
-tar --exclude='__pycache__' --exclude='data' --exclude='.git' -czf - app migrations deploy requirements.txt \
+tar --exclude='__pycache__' --exclude='data' --exclude='.git' -czf - app migrations deploy scripts seed requirements.txt \
   | ssh "$HOST" 'set -e
       mkdir -p /home/kitchen/app.new
       tar -xzf - -C /home/kitchen/app.new

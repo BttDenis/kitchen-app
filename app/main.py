@@ -1,23 +1,36 @@
-"""Kitchen app — этап 1: только /health и схема БД."""
+"""Kitchen app: FastAPI (/health) + MCP-сервер на /mcp (см. mcp_server.py)."""
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 from . import db
+from .mcp_server import mcp, mcp_gateway
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.migrate()
-    yield
+    async with mcp.session_manager.run():
+        yield
 
 
-app = FastAPI(title="Kitchen", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+api = FastAPI(title="Kitchen", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
-@app.get("/health")
+@api.get("/health")
 def health():
-    with db.connect() as conn:
+    conn = db.connect()
+    try:
         conn.execute("SELECT 1").fetchone()
         migrations = [r["name"] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY name")]
+    finally:
+        conn.close()
     return {"status": "ok", "migrations": migrations}
+
+
+async def app(scope, receive, send):
+    """Корневое ASGI-приложение: /mcp и /mcp/... → MCP, остальное → FastAPI."""
+    if scope["type"] == "http" and (scope["path"] == "/mcp" or scope["path"].startswith("/mcp/")):
+        await mcp_gateway(scope, receive, send)
+    else:
+        await api(scope, receive, send)

@@ -1,0 +1,594 @@
+"""Доменная логика кухни. Все функции принимают sqlite3.Connection и не делают commit —
+транзакцией управляет вызывающий (db.transaction()).
+
+Остатки выводятся из событий: stock.qty = сумма event_lines.delta (в единице продукта)
+по неотменённым событиям. stock — кэш с пометками confidence / spoils_soon / expires.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from datetime import date, timedelta
+
+from .units import MEASURED, canon_unit, convert, fmt_qty, norm_name, parse_qty
+
+PRESENCE_CATEGORIES = {"Специи и приправы", "Масла и уксусы", "Соусы"}
+PRESENCE_WORDS = ("соль", "специ", "приправ", "соус", "паприка", "куркума", "корица", "уксус",
+                  "черный перец", "перец молотый", "масло для жарки", "оливковое масло",
+                  "растительное масло", "подсолнечное масло", "кунжутное масло")
+# слишком общие слова, чтобы угадывать по началу названия ("Масло" ≠ "Масло для жарки")
+GENERIC_WORDS = {"масло", "паста", "соус", "сыр", "мясо", "рыба", "молоко", "мука", "сахар", "грибы", "зелень"}
+SPOILS_DAYS = 3
+DEFAULT_CATEGORY = "Прочее"
+
+
+class NotFound(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------- продукты
+
+def guess_track_mode(name: str, category: str | None, unit: str | None) -> str:
+    n = norm_name(name)
+    if category in PRESENCE_CATEGORIES or any(w in n for w in PRESENCE_WORDS):
+        return "presence"
+    if canon_unit(unit)[0] == "шт":
+        return "count"
+    return "weight"
+
+
+def _strip_parens(name: str) -> str:
+    """Убирает уточнение в скобках: "Чеснок (в маринад)" → "Чеснок".
+    Скобки с вариантами («спагетти или любая длинная», «эноки, шиитаке») не убираются."""
+    if any(" или " in p or "," in p for p in re.findall(r"\(([^)]*)\)", name)):
+        return name
+    out, depth = [], 0
+    for ch in name:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
+def find_product(conn: sqlite3.Connection, name: str, prefix: bool = False) -> sqlite3.Row | None:
+    """Ищет продукт: точное имя → алиас → имя без скобок → (prefix) единственный продукт В НАЛИЧИИ,
+    чьё имя начинается с этого названия ("Рис" → "Рис для суши Taiyori")."""
+    rows = conn.execute("SELECT * FROM products").fetchall()
+    for key in (norm_name(name), norm_name(_strip_parens(name))):
+        if not key:
+            continue
+        for r in rows:
+            if norm_name(r["name"]) == key:
+                return r
+        for r in rows:
+            if key in (norm_name(a) for a in json.loads(r["aliases"] or "[]")):
+                return r
+    if prefix:
+        key = norm_name(_strip_parens(name))
+        if key in GENERIC_WORDS:
+            return None
+        in_stock = {r[0] for r in conn.execute("SELECT product_id FROM stock WHERE qty > 0")}
+        hits = [r for r in rows if key and r["id"] in in_stock and norm_name(r["name"]).startswith(key + " ")]
+        if len(hits) == 1:
+            return hits[0]
+    return None
+
+
+def product_by_name(conn, name: str) -> sqlite3.Row:
+    r = find_product(conn, name, prefix=True)
+    if not r:
+        raise NotFound(f"Продукт не найден: {name}")
+    return r
+
+
+def add_alias(conn, product_id: int, alias: str) -> None:
+    row = conn.execute("SELECT name, aliases FROM products WHERE id=?", (product_id,)).fetchone()
+    aliases = json.loads(row["aliases"] or "[]")
+    if norm_name(alias) != norm_name(row["name"]) and norm_name(alias) not in map(norm_name, aliases):
+        aliases.append(alias)
+        conn.execute("UPDATE products SET aliases=? WHERE id=?", (json.dumps(aliases, ensure_ascii=False), product_id))
+
+
+def create_product(conn, name: str, unit: str | None = None, category: str | None = None,
+                   track_mode: str | None = None, note: str | None = None) -> int:
+    cu, _ = canon_unit(unit)
+    cur = conn.execute(
+        "INSERT INTO products(name, category, unit, track_mode, note) VALUES (?,?,?,?,?)",
+        (name.strip(), category or DEFAULT_CATEGORY, cu or "г",
+         track_mode or guess_track_mode(name, category, unit), note),
+    )
+    return cur.lastrowid
+
+
+def get_or_create_product(conn, name: str, unit=None, category=None, prefix=True) -> tuple[sqlite3.Row, bool]:
+    r = find_product(conn, name, prefix=prefix)
+    if r:
+        if norm_name(r["name"]) != norm_name(name):
+            add_alias(conn, r["id"], name)
+        return r, False
+    pid = create_product(conn, name, unit, category)
+    return conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone(), True
+
+
+# ---------------------------------------------------------------- остатки и события
+
+def current_qty(conn, product_id: int) -> float:
+    unit = conn.execute("SELECT unit FROM products WHERE id=?", (product_id,)).fetchone()["unit"]
+    r = conn.execute(
+        "SELECT qty FROM v_stock_from_events WHERE product_id=? AND unit=?", (product_id, unit)
+    ).fetchone()
+    return float(r["qty"]) if r and r["qty"] is not None else 0.0
+
+
+def recompute_stock(conn, product_id: int, confidence: str | None = None,
+                    expires: str | None = None, spoils_soon: bool | None = None) -> None:
+    """Пересчитывает кэш stock для продукта из событий."""
+    p = conn.execute("SELECT unit FROM products WHERE id=?", (product_id,)).fetchone()
+    qty = current_qty(conn, product_id)
+    other_units = conn.execute(
+        "SELECT 1 FROM v_stock_from_events WHERE product_id=? AND unit<>? AND qty<>0", (product_id, p["unit"])
+    ).fetchone()
+    if other_units and confidence is None:
+        confidence = "check"
+    existing = conn.execute("SELECT * FROM stock WHERE product_id=?", (product_id,)).fetchone()
+    if existing is None:
+        conn.execute(
+            "INSERT INTO stock(product_id, qty, unit, confidence, spoils_soon, expires) VALUES (?,?,?,?,?,?)",
+            (product_id, qty, p["unit"], confidence or "approx", int(bool(spoils_soon)), expires),
+        )
+    else:
+        conn.execute(
+            "UPDATE stock SET qty=?, unit=?, confidence=COALESCE(?, confidence),"
+            " spoils_soon=COALESCE(?, spoils_soon), expires=COALESCE(?, expires),"
+            " updated_at=datetime('now') WHERE product_id=?",
+            (qty, p["unit"], confidence, None if spoils_soon is None else int(spoils_soon), expires, product_id),
+        )
+    if qty <= 0:
+        # закончилось — срок годности больше не актуален
+        conn.execute("UPDATE stock SET expires=NULL, spoils_soon=0 WHERE product_id=? AND qty<=0", (product_id,))
+
+
+def create_event(conn, type_: str, date_: str, lines: list[tuple[int, float, str]], source: str | None = None,
+                 created_by: str | None = None, note: str | None = None, plan_id: int | None = None) -> int:
+    cur = conn.execute(
+        "INSERT INTO events(type, date, source, created_by, note, plan_id) VALUES (?,?,?,?,?,?)",
+        (type_, date_, source, created_by, note, plan_id),
+    )
+    eid = cur.lastrowid
+    conn.executemany(
+        "INSERT INTO event_lines(event_id, product_id, delta, unit) VALUES (?,?,?,?)",
+        [(eid, pid, delta, unit) for pid, delta, unit in lines],
+    )
+    return eid
+
+
+def add_purchase(conn, store: str | None, date_: str, lines: list[dict], source: str | None = None,
+                 created_by: str | None = None) -> dict:
+    """Покупка: lines = [{name, qty, unit}]. Неизвестные продукты создаются с confidence='check'."""
+    ev_lines, result = [], []
+    touched: dict[int, str | None] = {}
+    for ln in lines:
+        name = str(ln.get("name", "")).strip()
+        if not name:
+            continue
+        qty = parse_qty(ln.get("qty"))
+        p, created = get_or_create_product(conn, name, ln.get("unit"), ln.get("category"))
+        q, u = convert(qty if qty is not None else 1.0, ln.get("unit") or p["unit"])
+        has_history = conn.execute("SELECT 1 FROM event_lines WHERE product_id=?", (p["id"],)).fetchone()
+        if u and u != p["unit"] and not has_history:
+            conn.execute("UPDATE products SET unit=? WHERE id=?", (u, p["id"]))
+            conn.execute("UPDATE stock SET unit=? WHERE product_id=?", (u, p["id"]))
+        elif not u:
+            u = p["unit"]
+        ev_lines.append((p["id"], q, u))
+        # новый продукт или нет количества → проверить; пустой остаток + точная покупка → точно;
+        # иначе уверенность в остатке не меняется
+        conf = "check" if created or qty is None else ("exact" if current_qty(conn, p["id"]) <= 0 else None)
+        if touched.get(p["id"]) != "check":
+            touched[p["id"]] = conf
+        result.append({"name": p["name"], "qty": fmt_qty(q), "unit": u, "new": created})
+    if not ev_lines:
+        raise ValueError("Пустая покупка")
+    eid = create_event(conn, "purchase", date_, ev_lines, source or f"store:{store or '?'}", created_by,
+                       note=store)
+    for pid, conf in touched.items():
+        recompute_stock(conn, pid, confidence=conf)
+    return {"event_id": eid, "lines": result}
+
+
+def adjust_stock(conn, product: str, qty: float | None = None, delta: float | None = None,
+                 unit: str | None = None, reason: str | None = None, kind: str = "adjust",
+                 date_: str | None = None, created_by: str | None = None) -> dict:
+    """Корректировка: qty — сколько есть теперь (точно), delta — изменение. kind: adjust | waste | photo_audit."""
+    if kind not in ("adjust", "waste", "photo_audit"):
+        raise ValueError("kind: adjust | waste | photo_audit")
+    if (qty is None) == (delta is None):
+        raise ValueError("Нужно указать ровно одно из qty или delta")
+    p = product_by_name(conn, product)
+    f = 1.0
+    if unit:
+        cu, f = canon_unit(unit)
+        if cu and cu != p["unit"]:
+            raise ValueError(f"Единица {unit} не совпадает с единицей продукта {p['unit']}")
+    cur = current_qty(conn, p["id"])
+    d = (qty * f - cur) if qty is not None else delta * f
+    if kind == "waste" and d > 0:
+        d = -d
+    eid = create_event(conn, kind, date_ or date.today().isoformat(), [(p["id"], d, p["unit"])],
+                       "manual", created_by, note=reason)
+    recompute_stock(conn, p["id"], confidence="exact" if qty is not None else None)
+    return {"event_id": eid, "name": p["name"], "qty": fmt_qty(current_qty(conn, p["id"])), "unit": p["unit"]}
+
+
+def _recipe_needs(conn, recipe_id: int, factor: float) -> dict[int, dict]:
+    """Потребность рецепта по продуктам: {product_id: {qty, unit, known, names, mismatch}}."""
+    needs: dict[int, dict] = {}
+    rows = conn.execute(
+        "SELECT ri.*, p.name AS pname, p.unit AS punit, p.track_mode FROM recipe_ingredients ri"
+        " JOIN products p ON p.id = ri.product_id WHERE ri.recipe_id=? AND ri.optional=0 ORDER BY ri.position",
+        (recipe_id,),
+    ).fetchall()
+    for r in rows:
+        n = needs.setdefault(r["product_id"], {"name": r["pname"], "unit": r["punit"], "mode": r["track_mode"],
+                                               "qty": 0.0, "known": True, "mismatch": False, "texts": []})
+        q, u = convert(r["qty"], r["unit"])
+        n["texts"].append(" ".join(str(x) for x in (r["qty_text"], r["unit"]) if x))
+        if q is None:
+            n["known"] = False
+        elif u != r["punit"]:
+            n["mismatch"] = True
+        else:
+            n["qty"] += q * factor
+    return needs
+
+
+def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | None = None) -> dict:
+    """Отмечает план как приготовленный и списывает ингредиенты (count/weight; presence не списывается).
+    Остаток не уходит ниже 0; если не хватило или единицы не сравнимы — confidence='check'."""
+    plan = conn.execute("SELECT * FROM plan WHERE id=?", (plan_id,)).fetchone()
+    if not plan:
+        raise NotFound(f"Нет плана {plan_id}")
+    if plan["status"] == "cooked":
+        raise ValueError("Уже отмечено как приготовленное")
+    recipe = conn.execute("SELECT * FROM recipes WHERE id=?", (plan["recipe_id"],)).fetchone()
+    factor = (plan["servings"] or recipe["servings"]) / (recipe["servings"] or 1)
+    needs = _recipe_needs(conn, recipe["id"], factor)
+    lines, deducted, skipped, to_check = [], [], [], set()
+    for pid, n in needs.items():
+        if n["mode"] == "presence":
+            continue
+        if n["mismatch"] or not n["known"]:
+            skipped.append({"name": n["name"], "need": "; ".join(t for t in n["texts"] if t) or "?",
+                            "why": "единицы не сравнимы" if n["mismatch"] else "нет количества"})
+            to_check.add(pid)
+            continue
+        avail = max(current_qty(conn, pid), 0.0)
+        take = min(n["qty"], avail)
+        if take > 0:
+            lines.append((pid, -take, n["unit"]))
+            deducted.append({"name": n["name"], "qty": fmt_qty(take), "unit": n["unit"]})
+        if n["qty"] > avail + 1e-9:
+            to_check.add(pid)
+            if take < n["qty"]:
+                skipped.append({"name": n["name"], "need": f"{fmt_qty(n['qty'])} {n['unit']}",
+                                "why": f"не хватило, было {fmt_qty(avail)}"})
+    eid = create_event(conn, "cooked", date_ or plan["date"], lines, f"plan:{plan_id}", created_by,
+                       note=recipe["name"], plan_id=plan_id)
+    for pid in {l[0] for l in lines} | to_check:
+        recompute_stock(conn, pid, confidence="check" if pid in to_check else None)
+    conn.execute("UPDATE plan SET status='cooked' WHERE id=?", (plan_id,))
+    return {"event_id": eid, "recipe": recipe["name"], "deducted": deducted, "not_deducted": skipped}
+
+
+def undo_event(conn, event_id: int) -> dict:
+    ev = conn.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+    if not ev:
+        raise NotFound(f"Нет события {event_id}")
+    if ev["undone_at"]:
+        raise ValueError("Событие уже отменено")
+    conn.execute("UPDATE events SET undone_at=datetime('now') WHERE id=?", (event_id,))
+    pids = [r["product_id"] for r in conn.execute("SELECT DISTINCT product_id FROM event_lines WHERE event_id=?", (event_id,))]
+    for pid in pids:
+        recompute_stock(conn, pid)
+    if ev["type"] == "cooked" and ev["plan_id"]:
+        conn.execute("UPDATE plan SET status='planned' WHERE id=? AND status='cooked'", (ev["plan_id"],))
+    return {"undone": event_id, "type": ev["type"], "products": len(pids)}
+
+
+def _spoils(row, today: date) -> bool:
+    if row["spoils_soon"]:
+        return True
+    return bool(row["expires"]) and row["expires"] <= (today + timedelta(days=SPOILS_DAYS)).isoformat()
+
+
+def get_stock(conn, category: str | None = None, today: date | None = None, include_empty: bool = False) -> list[dict]:
+    today = today or date.today()
+    rows = conn.execute(
+        "SELECT p.name, p.category, p.track_mode, s.* FROM stock s JOIN products p ON p.id = s.product_id"
+        " ORDER BY p.category, p.name"
+    ).fetchall()
+    out = []
+    for r in rows:
+        if category and norm_name(category) not in norm_name(r["category"] or ""):
+            continue
+        if not include_empty and r["qty"] <= 0 and r["confidence"] != "check":
+            continue
+        item = {"name": r["name"], "qty": fmt_qty(r["qty"]), "unit": r["unit"], "cat": r["category"],
+                "conf": r["confidence"]}
+        if r["track_mode"] == "presence":
+            item["presence"] = True
+        if _spoils(r, today):
+            item["spoils_soon"] = True
+        if r["expires"]:
+            item["expires"] = r["expires"]
+        out.append(item)
+    return out
+
+
+def search_products(conn, q: str, limit: int = 20) -> list[dict]:
+    key = norm_name(q)
+    out = []
+    for r in conn.execute(
+        "SELECT p.*, s.qty, s.confidence FROM products p LEFT JOIN stock s ON s.product_id = p.id ORDER BY p.name"
+    ):
+        hay = " | ".join([norm_name(r["name"])] + [norm_name(a) for a in json.loads(r["aliases"] or "[]")])
+        if key in hay:
+            out.append({"name": r["name"], "cat": r["category"], "unit": r["unit"], "mode": r["track_mode"],
+                        "qty": fmt_qty(r["qty"] or 0), "conf": r["confidence"],
+                        "aliases": json.loads(r["aliases"] or "[]") or None})
+            if len(out) >= limit:
+                break
+    return out
+
+
+# ---------------------------------------------------------------- рецепты
+
+def recipe_by_name(conn, name: str) -> sqlite3.Row:
+    key = norm_name(name)
+    rows = conn.execute("SELECT * FROM recipes").fetchall()
+    for r in rows:
+        if norm_name(r["name"]) == key:
+            return r
+    hits = [r for r in rows if key and key in norm_name(r["name"])]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise NotFound(f"Несколько рецептов подходят под «{name}»: " + "; ".join(h["name"] for h in hits))
+    raise NotFound(f"Рецепт не найден: {name}")
+
+
+def upsert_recipe(conn, name: str, portions: float = 2, ingredients: list[dict] | None = None,
+                  steps: list[str] | None = None, nutrition: dict | None = None,
+                  type_: str | None = None, time: str | None = None) -> dict:
+    """ingredients = [{name, qty, unit, section?: main|sauce|side, optional?}]; nutrition на порцию: {kcal,p,f,c,fiber}."""
+    nutrition = nutrition or {}
+    existing = None
+    try:
+        existing = recipe_by_name(conn, name)
+        if norm_name(existing["name"]) != norm_name(name):
+            existing = None
+    except NotFound:
+        pass
+    vals = (name.strip(), portions or 1, nutrition.get("kcal"), nutrition.get("p"), nutrition.get("f"),
+            nutrition.get("c"), nutrition.get("fiber"), type_, time,
+            json.dumps(steps or [], ensure_ascii=False))
+    if existing:
+        rid = existing["id"]
+        conn.execute(
+            "UPDATE recipes SET name=?, servings=?, kcal_portion=?, protein_portion=?, fat_portion=?,"
+            " carbs_portion=?, fiber_portion=?, type=?, time=?, steps=? WHERE id=?", vals + (rid,))
+        conn.execute("DELETE FROM recipe_ingredients WHERE recipe_id=?", (rid,))
+    else:
+        rid = conn.execute(
+            "INSERT INTO recipes(name, servings, kcal_portion, protein_portion, fat_portion, carbs_portion,"
+            " fiber_portion, type, time, steps) VALUES (?,?,?,?,?,?,?,?,?,?)", vals).lastrowid
+    new_products = []
+    for i, ing in enumerate(ingredients or []):
+        iname = str(ing.get("name", "")).strip()
+        if not iname:
+            continue
+        p, created = get_or_create_product(conn, iname, ing.get("unit"), ing.get("category"))
+        if created:
+            new_products.append(p["name"])
+        raw = ing.get("qty")
+        conn.execute(
+            "INSERT INTO recipe_ingredients(recipe_id, product_id, position, section, name_raw, qty, qty_text, unit,"
+            " optional) VALUES (?,?,?,?,?,?,?,?,?)",
+            (rid, p["id"], i, ing.get("section") or "main", iname, parse_qty(raw),
+             None if raw in (None, "") else str(raw), ing.get("unit") or None, int(bool(ing.get("optional")))),
+        )
+    return {"recipe_id": rid, "name": name, "updated": bool(existing), "new_products": new_products}
+
+
+def get_recipe(conn, name: str) -> dict:
+    r = recipe_by_name(conn, name)
+    ings = conn.execute(
+        "SELECT ri.*, p.name AS pname FROM recipe_ingredients ri JOIN products p ON p.id=ri.product_id"
+        " WHERE recipe_id=? ORDER BY position", (r["id"],)).fetchall()
+    return {
+        "name": r["name"], "type": r["type"], "time": r["time"], "portions": fmt_qty(r["servings"]),
+        "per_portion": {"kcal": r["kcal_portion"], "p": r["protein_portion"], "f": r["fat_portion"],
+                        "c": r["carbs_portion"], "fiber": r["fiber_portion"]},
+        "ingredients": [
+            {"name": i["name_raw"], "qty": i["qty_text"], "unit": i["unit"], "section": i["section"],
+             **({"product": i["pname"]} if i["pname"] != i["name_raw"] else {}),
+             **({"optional": True} if i["optional"] else {})}
+            for i in ings
+        ],
+        "steps": json.loads(r["steps"] or "[]"),
+    }
+
+
+def list_recipes(conn) -> list[dict]:
+    return [{"name": r["name"], "type": r["type"], "time": r["time"], "portions": fmt_qty(r["servings"]),
+             "kcal": r["kcal_portion"]}
+            for r in conn.execute("SELECT * FROM recipes ORDER BY type, name")]
+
+
+# ---------------------------------------------------------------- план
+
+def get_plan(conn, from_: str, to: str) -> list[dict]:
+    rows = conn.execute(
+        "SELECT pl.*, r.name AS recipe FROM plan pl JOIN recipes r ON r.id=pl.recipe_id"
+        " WHERE pl.date BETWEEN ? AND ? ORDER BY pl.date, pl.id", (from_, to)).fetchall()
+    out = []
+    for r in rows:
+        item = {"plan_id": r["id"], "date": r["date"], "recipe": r["recipe"], "servings": fmt_qty(r["servings"]),
+                "status": r["status"]}
+        if r["meal"]:
+            item["meal"] = r["meal"]
+        if r["note"]:
+            item["note"] = json.loads(r["note"]) if r["note"].startswith("{") else r["note"]
+        out.append(item)
+    return out
+
+
+def find_plan(conn, date_: str, recipe_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM plan WHERE date=? AND recipe_id=? ORDER BY id LIMIT 1",
+                        (date_, recipe_id)).fetchone()
+
+
+def set_plan(conn, date_: str, recipe: str, servings: float | None = None, meal: str | None = None,
+             note: str | None = None) -> dict:
+    r = recipe_by_name(conn, recipe)
+    servings = servings or r["servings"]
+    existing = find_plan(conn, date_, r["id"])
+    if existing:
+        conn.execute("UPDATE plan SET servings=?, meal=COALESCE(?, meal), note=COALESCE(?, note) WHERE id=?",
+                     (servings, meal, note, existing["id"]))
+        pid = existing["id"]
+    else:
+        pid = conn.execute("INSERT INTO plan(date, meal, recipe_id, servings, note) VALUES (?,?,?,?,?)",
+                           (date_, meal, r["id"], servings, note)).lastrowid
+    return {"plan_id": pid, "date": date_, "recipe": r["name"], "servings": fmt_qty(servings),
+            "updated": bool(existing)}
+
+
+def remove_plan(conn, plan_id: int) -> dict:
+    conn.execute("DELETE FROM plan WHERE id=? AND status<>'cooked'", (plan_id,))
+    return {"removed": plan_id}
+
+
+def cook_by_date(conn, date_: str, recipe: str, servings: float | None = None, created_by: str | None = None) -> dict:
+    r = recipe_by_name(conn, recipe)
+    p = conn.execute("SELECT * FROM plan WHERE date=? AND recipe_id=? AND status<>'cooked' ORDER BY id LIMIT 1",
+                     (date_, r["id"])).fetchone()
+    if p is None:
+        pid = set_plan(conn, date_, r["name"], servings)["plan_id"]
+    else:
+        pid = p["id"]
+        if servings:
+            conn.execute("UPDATE plan SET servings=? WHERE id=?", (servings, pid))
+    return mark_cooked(conn, pid, created_by)
+
+
+# ---------------------------------------------------------------- список покупок
+
+def shopping_list(conn, days: int = 7, today: date | None = None) -> dict:
+    """Ингредиенты плана на ближайшие days дней (статус planned) минус остатки + shopping_extra."""
+    today = today or date.today()
+    end = today + timedelta(days=max(days, 1) - 1)
+    plans = conn.execute(
+        "SELECT pl.*, r.servings AS rservings, r.name AS rname FROM plan pl JOIN recipes r ON r.id=pl.recipe_id"
+        " WHERE pl.status='planned' AND pl.date BETWEEN ? AND ? ORDER BY pl.date",
+        (today.isoformat(), end.isoformat())).fetchall()
+    total: dict[int, dict] = {}
+    for pl in plans:
+        flags = {}
+        if pl["note"] and pl["note"].startswith("{"):
+            flags = {norm_name(k): v for k, v in json.loads(pl["note"]).get("flags", {}).items()}
+        factor = (pl["servings"] or pl["rservings"]) / (pl["rservings"] or 1)
+        for pid, n in _recipe_needs(conn, pl["recipe_id"], factor).items():
+            flag = flags.get(norm_name(n["name"]))
+            t = total.setdefault(pid, {**n, "qty": 0.0, "for": [], "flags": set()})
+            t["qty"] += n["qty"]
+            t["known"] = t["known"] and n["known"]
+            t["mismatch"] = t["mismatch"] or n["mismatch"]
+            if n is not t:
+                t["texts"] = t.get("texts", []) + [x for x in n["texts"] if x not in t.get("texts", [])]
+            t["for"].append(f"{pl['date']} {pl['rname']}")
+            if flag:
+                t["flags"].add(flag)
+    items = []
+    for pid, t in total.items():
+        if "есть" in t["flags"] and "купить" not in t["flags"]:
+            continue
+        have = current_qty(conn, pid)
+        item = {"name": t["name"], "for": sorted(set(t["for"]))}
+        if "купить" in t["flags"]:
+            item["note"] = "отмечено «купить»"
+        elif t["mode"] == "presence":
+            if have > 0:
+                continue
+            item["note"] = "нет в запасах"
+        elif t["known"] and not t["mismatch"]:
+            missing = t["qty"] - max(have, 0)
+            if missing <= 1e-9:
+                continue
+            item.update(qty=fmt_qty(missing), unit=t["unit"])
+        else:
+            if have > 0:
+                continue
+            item["need"] = "; ".join(x for x in t["texts"] if x) or None
+        items.append(item)
+    extra = [{"name": r["name"], **({"qty": r["qty_text"] or fmt_qty(r["qty"])} if (r["qty_text"] or r["qty"]) else {}),
+              **({"unit": r["unit"]} if r["unit"] else {})}
+             for r in conn.execute("SELECT * FROM shopping_extra WHERE done=0 ORDER BY id")]
+    return {"from": today.isoformat(), "to": end.isoformat(), "items": sorted(items, key=lambda x: x["name"]),
+            "extra": extra}
+
+
+# ---------------------------------------------------------------- питание
+
+def person_by_name(conn, name: str) -> sqlite3.Row:
+    key = norm_name(name)
+    for r in conn.execute("SELECT * FROM people"):
+        if norm_name(r["name"]) == key:
+            return r
+    raise NotFound(f"Нет человека: {name}")
+
+
+def add_intake(conn, person: str, date_: str, what: str, kcal=None, protein=None, fat=None, carbs=None,
+               fiber=None, plan_id: int | None = None) -> dict:
+    p = person_by_name(conn, person)
+    iid = conn.execute(
+        "INSERT INTO intake(person_id, date, what, plan_id, kcal, protein, fat, carbs, fiber) VALUES (?,?,?,?,?,?,?,?,?)",
+        (p["id"], date_, what, plan_id, kcal, protein, fat, carbs, fiber)).lastrowid
+    return {"intake_id": iid, "person": p["name"], "date": date_}
+
+
+def get_nutrition(conn, person: str, from_: str, to: str) -> dict:
+    p = person_by_name(conn, person)
+    days = [dict(r) for r in conn.execute(
+        "SELECT date, ROUND(SUM(kcal)) AS kcal, ROUND(SUM(protein),1) AS p, ROUND(SUM(fat),1) AS f,"
+        " ROUND(SUM(carbs),1) AS c, ROUND(SUM(fiber),1) AS fiber, COUNT(*) AS n FROM intake"
+        " WHERE person_id=? AND date BETWEEN ? AND ? GROUP BY date ORDER BY date", (p["id"], from_, to))]
+    return {"person": p["name"],
+            "targets": {"kcal": p["kcal_target"], "p": p["protein_target"], "f": p["fat_target"],
+                        "c": p["carbs_target"], "fiber": p["fiber_target"]},
+            "days": days}
+
+
+def add_insight(conn, text: str, kind: str | None = None) -> dict:
+    return {"insight_id": conn.execute("INSERT INTO insights(kind, text) VALUES (?,?)", (kind, text)).lastrowid}
+
+
+def recent_events(conn, limit: int = 20) -> list[dict]:
+    evs = conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+    out = []
+    for e in evs:
+        lines = conn.execute(
+            "SELECT p.name, el.delta, el.unit FROM event_lines el JOIN products p ON p.id=el.product_id"
+            " WHERE el.event_id=?", (e["id"],)).fetchall()
+        item = {"id": e["id"], "type": e["type"], "date": e["date"], "source": e["source"],
+                "lines": [[l["name"], fmt_qty(l["delta"]), l["unit"]] for l in lines]}
+        if e["note"]:
+            item["note"] = e["note"]
+        if e["undone_at"]:
+            item["undone"] = True
+        out.append(item)
+    return out

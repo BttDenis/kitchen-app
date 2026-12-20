@@ -1,15 +1,22 @@
 # /etc/caddy/Caddyfile
 # Логин и bcrypt-хеш пароля берутся из /etc/caddy/kitchen.env (не в git),
 # который подключается к caddy.service через drop-in caddy-kitchen.conf.
+# /mcp и /mcp/* идут без basic auth: там своя проверка секретного токена в приложении.
 
 46-101-183-73.sslip.io {
 	encode gzip
 
-	basic_auth {
-		{$KITCHEN_AUTH_USER} {$KITCHEN_AUTH_HASH}
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		reverse_proxy 127.0.0.1:8100
 	}
 
-	reverse_proxy 127.0.0.1:8100
+	handle {
+		basic_auth {
+			{$KITCHEN_AUTH_USER} {$KITCHEN_AUTH_HASH}
+		}
+		reverse_proxy 127.0.0.1:8100
+	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -22,6 +29,13 @@
 		output file /var/log/caddy/kitchen.log {
 			roll_size 10MiB
 			roll_keep 5
+		}
+		# токен MCP в пути не пишем в лог
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp ^/mcp/[^/?]+ /mcp/REDACTED
+			}
 		}
 	}
 }

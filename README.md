@@ -2,8 +2,8 @@
 
 Своё приложение для кухни: запасы продуктов, меню, КБЖУ на двоих (у каждого свои цели), чеки из почты (REWE, Netto).
 
-Сейчас — **этап 1**: каркас, схема БД, деплой на сервер, HTTPS. Веб-интерфейс, MCP-инструменты для Claude
-и разбор чеков — этапы 2–4.
+Сделано: **этап 1** (каркас, схема БД, деплой, HTTPS) и **этап 2** (MCP-сервер для Claude/Codex, логика
+остатков, импорт старого планера). Дальше: веб-интерфейс и разбор чеков.
 
 ## Что где работает
 
@@ -16,10 +16,54 @@
 - Остатки продуктов считаются из событий (покупка, готовка, фото-ревизия, корректировка, выброс):
   `events` + `event_lines`; таблица `stock` — кэш с пометками «точно/примерно/проверить» и «скоро испортится».
 
+## MCP (Claude, Codex)
+
+- Адрес для коннектора Claude: `https://46-101-183-73.sslip.io/mcp/<TOKEN>/` (токен в пути — коннекторы
+  Claude не умеют свои заголовки). Для Codex можно `https://46-101-183-73.sslip.io/mcp` с
+  `Authorization: Bearer <TOKEN>`.
+- Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
+  путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
+- `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
+- Инструменты (16): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+  upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
+  add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
+- Сменить токен: записать новый в `/etc/kitchen/kitchen.env`, `systemctl restart kitchen`, обновить коннекторы.
+
+## Логика остатков
+
+- Остаток = сумма строк неотменённых событий (`v_stock_from_events`), `stock` — кэш + пометки.
+- `mark_cooked` списывает ингредиенты рецепта × (порции плана / порции рецепта) для продуктов count/weight,
+  не уходит ниже 0; если не хватило или единицы несравнимы («1 стакан» риса при остатке в граммах) —
+  продукт помечается `check`. Продукты presence (специи, масла, соусы) не списываются.
+- `undo_event` отменяет любое событие и пересчитывает остатки; отменённая готовка возвращает план в planned.
+- Список покупок = ингредиенты плана на N дней − остатки + `shopping_extra`; флаги «есть/купить» из старого
+  планера учитываются.
+- Количества из рецептов хранятся текстом (`qty_text`, «150–200», «пара горстей») и числом (`qty`, середина
+  диапазона или NULL).
+
+## Импорт старого планера
+
+`seed/planner-export.json` → база, скрипт `scripts/import_planner.py` (повторный запуск ничего не дублирует):
+
+```
+sudo -u kitchen KITCHEN_DB=/home/kitchen/data/kitchen.db /home/kitchen/app/venv/bin/python -m scripts.import_planner
+```
+
+## Тесты
+
+```
+.venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python -m pytest -q
+```
+
 ## Структура
 
 ```
-app/            FastAPI (main.py — /health), db.py — SQLite и миграции
+app/            main.py — /health + маршрутизация /mcp; mcp_server.py — MCP-инструменты;
+                domain.py — логика остатков/плана/покупок; units.py — количества и единицы; db.py — SQLite
+scripts/        import_planner.py — импорт старого планера
+seed/           planner-export.json — экспорт старого планера
+tests/          pytest
 migrations/     NNN_*.sql, применяются автоматически при старте
 deploy/         systemd-юниты, Caddyfile, бэкап, deploy.sh
 docs/server.md  сервер, что установлено, расписание картинга

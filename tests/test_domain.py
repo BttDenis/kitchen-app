@@ -1,0 +1,155 @@
+from datetime import date
+
+import pytest
+
+from app import domain as d
+
+
+def qty(conn, name):
+    return d.current_qty(conn, d.product_by_name(conn, name)["id"])
+
+
+def stock_row(conn, name):
+    pid = d.product_by_name(conn, name)["id"]
+    return conn.execute("SELECT * FROM stock WHERE product_id=?", (pid,)).fetchone()
+
+
+@pytest.fixture
+def kitchen(conn):
+    d.add_purchase(conn, "rewe", "2026-12-20", [
+        {"name": "Яйца", "qty": 10, "unit": "шт"},
+        {"name": "Спагетти", "qty": 0.5, "unit": "кг"},
+        {"name": "Бекон", "qty": 100, "unit": "г"},
+        {"name": "Соль", "qty": 1, "unit": "пачка"},
+    ])
+    d.upsert_recipe(conn, "Карбонара", 2, [
+        {"name": "Спагетти", "qty": 200, "unit": "г"},
+        {"name": "Яйца", "qty": "2–4", "unit": "шт"},
+        {"name": "Бекон", "qty": "150–200", "unit": "г"},
+        {"name": "Соль", "qty": "щепотка", "unit": ""},
+        {"name": "Пармезан", "qty": "пара горстей", "unit": ""},
+    ], ["Свари пасту"], {"kcal": 900, "p": 40, "f": 50, "c": 70})
+    return conn
+
+
+def test_purchase_creates_products_and_stock(kitchen):
+    c = kitchen
+    assert qty(c, "Спагетти") == 500
+    assert qty(c, "Яйца") == 10
+    assert stock_row(c, "Яйца")["confidence"] == "check"  # новый продукт → проверить
+    assert d.product_by_name(c, "Яйца")["track_mode"] == "count"
+    assert d.product_by_name(c, "Соль")["track_mode"] == "presence"
+
+
+def test_second_purchase_adds_up(kitchen):
+    d.add_purchase(kitchen, "netto", "2026-12-21", [{"name": "яйца", "qty": 6, "unit": "шт"}])
+    assert qty(kitchen, "Яйца") == 16
+
+
+def test_mark_cooked_deducts_and_clamps(kitchen):
+    c = kitchen
+    pid = d.set_plan(c, "2026-12-21", "Карбонара", servings=2)["plan_id"]
+    res = d.mark_cooked(c, pid)
+    assert qty(c, "Спагетти") == 300
+    assert qty(c, "Яйца") == 7           # 2–4 → 3
+    assert qty(c, "Бекон") == 0          # нужно 175, было 100 → не ниже 0
+    assert stock_row(c, "Бекон")["confidence"] == "check"
+    assert qty(c, "Соль") == 1           # presence не списывается
+    names = {x["name"] for x in res["not_deducted"]}
+    assert {"Бекон", "Пармезан"} <= names
+    assert c.execute("SELECT status FROM plan WHERE id=?", (pid,)).fetchone()[0] == "cooked"
+    with pytest.raises(ValueError):
+        d.mark_cooked(c, pid)
+
+
+def test_servings_scale_deduction(kitchen):
+    pid = d.set_plan(kitchen, "2026-12-22", "Карбонара", servings=1)["plan_id"]
+    d.mark_cooked(kitchen, pid)
+    assert qty(kitchen, "Спагетти") == 400
+
+
+def test_undo_event_restores_stock_and_plan(kitchen):
+    c = kitchen
+    pid = d.set_plan(c, "2026-12-21", "Карбонара")["plan_id"]
+    eid = d.mark_cooked(c, pid)["event_id"]
+    d.undo_event(c, eid)
+    assert qty(c, "Спагетти") == 500
+    assert qty(c, "Бекон") == 100
+    assert c.execute("SELECT status FROM plan WHERE id=?", (pid,)).fetchone()[0] == "planned"
+    with pytest.raises(ValueError):
+        d.undo_event(c, eid)
+
+
+def test_adjust_and_waste(kitchen):
+    c = kitchen
+    d.adjust_stock(c, "Спагетти", qty=250, reason="пересчитал")
+    assert qty(c, "Спагетти") == 250
+    assert stock_row(c, "Спагетти")["confidence"] == "exact"
+    d.adjust_stock(c, "Яйца", delta=2, kind="waste", reason="разбились")
+    assert qty(c, "Яйца") == 8
+    with pytest.raises(ValueError):
+        d.adjust_stock(c, "Яйца", qty=1, delta=1)
+
+
+def test_shopping_list(kitchen):
+    c = kitchen
+    d.set_plan(c, "2026-12-21", "Карбонара", servings=4)     # нужно 400 г спагетти, 6 яиц, 350 г бекона
+    d.set_plan(c, "2026-12-30", "Карбонара")                   # вне окна 3 дней
+    c.execute("INSERT INTO shopping_extra(name, qty_text) VALUES ('Панко', '1 пачка')")
+    sl = d.shopping_list(c, days=3, today=date(2026, 12, 20))
+    items = {i["name"]: i for i in sl["items"]}
+    assert "Спагетти" not in items                 # 500 ≥ 400
+    assert "Яйца" not in items                     # 10 ≥ 6
+    assert items["Бекон"]["qty"] == 250 and items["Бекон"]["unit"] == "г"
+    assert "Соль" not in items                     # presence, есть
+    assert items["Пармезан"]["need"] == "пара горстей"
+    assert sl["extra"] == [{"name": "Панко", "qty": "1 пачка"}]
+
+
+def test_shopping_list_flags(kitchen):
+    import json
+    c = kitchen
+    d.set_plan(c, "2026-12-21", "Карбонара", note=json.dumps({"flags": {"Пармезан": "есть", "Спагетти": "купить"}}))
+    items = {i["name"] for i in d.shopping_list(c, 3, today=date(2026, 12, 20))["items"]}
+    assert "Пармезан" not in items and "Спагетти" in items
+
+
+def test_stock_derived_from_events(kitchen):
+    c = kitchen
+    c.execute("UPDATE stock SET qty=999")          # кэш испорчен
+    pid = d.product_by_name(c, "Спагетти")["id"]
+    d.recompute_stock(c, pid)
+    assert qty(c, "Спагетти") == 500
+    assert stock_row(c, "Спагетти")["qty"] == 500
+
+
+def test_spoils_soon(conn):
+    d.add_purchase(conn, "rewe", "2026-12-20", [{"name": "Грибы шимеджи", "qty": 150, "unit": "г"}])
+    pid = d.product_by_name(conn, "Грибы шимеджи")["id"]
+    d.recompute_stock(conn, pid, expires="2026-12-25")
+    s = {x["name"]: x for x in d.get_stock(conn, today=date(2026, 12, 23))}
+    assert s["Грибы шимеджи"]["spoils_soon"] is True
+    s = {x["name"]: x for x in d.get_stock(conn, today=date(2026, 12, 20))}
+    assert "spoils_soon" not in s["Грибы шимеджи"]
+
+
+def test_prefix_match_only_in_stock_and_not_generic(conn):
+    d.add_purchase(conn, None, "2026-12-20", [{"name": "Рис для суши Taiyori", "qty": 1, "unit": "кг"},
+                                              {"name": "Масло для жарки Bertolli", "qty": 1, "unit": "шт"}])
+    assert d.find_product(conn, "Рис", prefix=True)["name"] == "Рис для суши Taiyori"
+    assert d.find_product(conn, "Масло", prefix=True) is None
+    assert d.find_product(conn, "Картофель", prefix=True) is None
+
+
+def test_nutrition(conn):
+    conn.execute("INSERT INTO people(name, kcal_target) VALUES ('Денис', 2000)")
+    d.add_intake(conn, "денис", "2026-12-20", "Карбонара", kcal=900, protein=40)
+    d.add_intake(conn, "Денис", "2026-12-20", "Яблоко", kcal=80)
+    n = d.get_nutrition(conn, "Денис", "2026-12-20", "2026-12-20")
+    assert n["days"][0]["kcal"] == 980 and n["targets"]["kcal"] == 2000
+
+
+def test_cook_by_date_creates_plan(kitchen):
+    res = d.cook_by_date(kitchen, "2026-12-25", "карбонара")
+    assert res["recipe"] == "Карбонара"
+    assert d.get_plan(kitchen, "2026-12-25", "2026-12-25")[0]["status"] == "cooked"

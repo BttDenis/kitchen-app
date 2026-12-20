@@ -1,0 +1,197 @@
+"""MCP-сервер кухни (официальный SDK `mcp`, streamable HTTP, stateless, JSON-ответы).
+
+Доступ: секретный сегмент пути /mcp/<TOKEN>/ (для коннекторов Claude) или заголовок
+Authorization: Bearer <TOKEN> на /mcp (для Codex и др.). Токен — переменная окружения KITCHEN_MCP_TOKEN.
+"""
+from __future__ import annotations
+
+import hmac
+import os
+from datetime import date
+from typing import Any
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+
+from . import db, domain
+
+INSTRUCTIONS = (
+    "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
+    "Остатки считаются из событий (покупка, готовка, ревизия, корректировка, выброс); любое событие можно отменить "
+    "через undo_event. confidence: exact — точно, approx — примерно, check — надо проверить глазами. "
+    "Продукты в режиме presence (специи, масла, соусы) не списываются при готовке. Даты — YYYY-MM-DD."
+)
+
+mcp = MCPServer(name="kitchen", instructions=INSTRUCTIONS, version="0.2.0")
+
+
+def _run(fn, *args, **kwargs) -> Any:
+    try:
+        with db.transaction() as conn:
+            res = fn(conn, *args, **kwargs)
+        # список оборачиваем в объект: иначе SDK разбивает его на много текстовых блоков
+        return {"items": res, "count": len(res)} if isinstance(res, list) else res
+    except domain.NotFound as e:
+        return {"error": str(e)}
+    except ValueError as e:
+        return {"error": str(e)}
+
+
+def _today() -> str:
+    return date.today().isoformat()
+
+
+@mcp.tool()
+def get_stock(category: str | None = None) -> Any:
+    """Текущие запасы. category — фильтр по категории (часть названия, напр. «Овощи»).
+    Поля: qty/unit, conf (exact|approx|check), presence (есть/нет, не считается), spoils_soon, expires."""
+    return _run(domain.get_stock, category)
+
+
+@mcp.tool()
+def search_products(q: str) -> Any:
+    """Поиск продукта по названию или алиасу (часть слова). Возвращает остаток и единицу."""
+    return _run(domain.search_products, q)
+
+
+@mcp.tool()
+def add_purchase(store: str, date: str, lines: list[dict]) -> Any:
+    """Записать покупку. lines: [{"name": "Яйца", "qty": 10, "unit": "шт"}, ...]; qty может быть "150–200".
+    Неизвестные продукты создаются автоматически с confidence=check. store: rewe|netto|kaufland|..."""
+    return _run(domain.add_purchase, store, date or _today(), lines, created_by="mcp")
+
+
+@mcp.tool()
+def adjust_stock(product: str, qty: float | None = None, delta: float | None = None, unit: str | None = None,
+                 reason: str | None = None, kind: str = "adjust") -> Any:
+    """Поправить остаток: qty — сколько есть сейчас (станет exact) ИЛИ delta — изменение (+/−).
+    kind: adjust (по умолчанию) | waste (выбросили/испортилось) | photo_audit (ревизия по фото)."""
+    return _run(domain.adjust_stock, product, qty=qty, delta=delta, unit=unit, reason=reason, kind=kind,
+                created_by="mcp")
+
+
+@mcp.tool()
+def list_recipes() -> Any:
+    """Все рецепты: название, тип, время, порции, ккал на порцию."""
+    return _run(domain.list_recipes)
+
+
+@mcp.tool()
+def get_recipe(name: str) -> Any:
+    """Рецепт целиком: ингредиенты (main/sauce/side), шаги, КБЖУ на порцию. name — название или его часть."""
+    return _run(domain.get_recipe, name)
+
+
+@mcp.tool()
+def upsert_recipe(name: str, portions: float = 2, ingredients: list[dict] | None = None,
+                  steps: list[str] | None = None, nutrition: dict | None = None,
+                  type: str | None = None, time: str | None = None) -> Any:
+    """Создать или заменить рецепт. ingredients: [{"name", "qty", "unit", "section": "main|sauce|side",
+    "optional": false}]; qty может быть текстом ("1–2", "по вкусу"). nutrition — на ОДНУ порцию:
+    {"kcal", "p", "f", "c", "fiber"}. type: Основное|Суп|Десерт|..."""
+    return _run(domain.upsert_recipe, name, portions, ingredients, steps, nutrition, type, time)
+
+
+@mcp.tool()
+def get_plan(from_date: str, to_date: str) -> Any:
+    """План меню за период (включительно): дата, блюдо, порции, статус planned|cooked|skipped, заметки/флаги."""
+    return _run(domain.get_plan, from_date, to_date)
+
+
+@mcp.tool()
+def set_plan(date: str, recipe: str, servings: float | None = None, meal: str | None = None) -> Any:
+    """Поставить блюдо в план на дату (или поменять порции, если уже стоит). servings по умолчанию — порции рецепта."""
+    return _run(domain.set_plan, date, recipe, servings, meal)
+
+
+@mcp.tool()
+def mark_cooked(date: str, recipe: str, servings: float | None = None) -> Any:
+    """Отметить, что блюдо приготовлено: списывает ингредиенты из запасов (не ниже 0, presence не трогает).
+    Что не удалось списать — в not_deducted, такие продукты помечаются check. Отмена — undo_event(event_id)."""
+    return _run(domain.cook_by_date, date, recipe, servings, created_by="mcp")
+
+
+@mcp.tool()
+def undo_event(event_id: int) -> Any:
+    """Отменить событие (покупку, готовку, корректировку): остатки пересчитываются, план возвращается в planned."""
+    return _run(domain.undo_event, event_id)
+
+
+@mcp.tool()
+def get_shopping_list(days: int = 7) -> Any:
+    """Список покупок: ингредиенты плана на ближайшие days дней минус запасы + доп. пункты (extra)."""
+    return _run(domain.shopping_list, days)
+
+
+@mcp.tool()
+def get_nutrition(person: str, from_date: str, to_date: str) -> Any:
+    """КБЖУ человека по дням за период и его цели. person: «Денис» или «Второй» (имя из people)."""
+    return _run(domain.get_nutrition, person, from_date, to_date)
+
+
+@mcp.tool()
+def add_intake(person: str, date: str, what: str, kcal: float | None = None, protein: float | None = None,
+               fat: float | None = None, carbs: float | None = None, fiber: float | None = None) -> Any:
+    """Записать, что человек съел: блюдо/продукт и КБЖУ этой порции."""
+    return _run(domain.add_intake, person, date, what, kcal, protein, fat, carbs, fiber)
+
+
+@mcp.tool()
+def add_insight(text: str, kind: str | None = None) -> Any:
+    """Сохранить наблюдение/вывод (например, «шпинат часто портится — брать меньше»). kind: waste|nutrition|shopping|..."""
+    return _run(domain.add_insight, text, kind)
+
+
+@mcp.tool()
+def recent_events(limit: int = 20) -> Any:
+    """Последние события с их строками [продукт, изменение, единица]; id нужен для undo_event."""
+    return _run(domain.recent_events, limit)
+
+
+# ---------------------------------------------------------------- HTTP-приложение и авторизация
+
+mcp_http_app = mcp.streamable_http_app(
+    streamable_http_path="/",
+    stateless_http=True,
+    json_response=True,
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["46-101-183-73.sslip.io", "127.0.0.1:*", "localhost:*", "testserver"],
+        validate_origin=False,
+    ),
+)
+
+
+def _token() -> str:
+    return os.environ.get("KITCHEN_MCP_TOKEN", "")
+
+
+async def _deny(send, status=404):
+    await send({"type": "http.response.start", "status": status,
+                "headers": [(b"content-type", b"application/json")]})
+    await send({"type": "http.response.body", "body": b'{"error":"not found"}'})
+
+
+async def mcp_gateway(scope, receive, send):
+    """ASGI для путей /mcp...: проверяет токен, отрезает префикс и передаёт в MCP-приложение."""
+    token = _token()
+    path: str = scope["path"]
+    rest = path[len("/mcp"):]
+    ok = False
+    if token and len(token) >= 32:
+        seg = rest.lstrip("/").split("/", 1)
+        if seg and hmac.compare_digest(seg[0].encode(), token.encode()):
+            ok = True
+            rest = "/" + (seg[1] if len(seg) > 1 else "")
+        else:
+            auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode()
+            if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip().encode(), token.encode()):
+                ok = True
+    if not ok:
+        await _deny(send)
+        return
+    sub = dict(scope)
+    sub["path"] = rest or "/"
+    sub["raw_path"] = sub["path"].encode()
+    sub["root_path"] = ""
+    await mcp_http_app(sub, receive, send)
