@@ -11,7 +11,7 @@ import re
 import sqlite3
 from datetime import date, timedelta
 
-from .units import MEASURED, canon_unit, convert, fmt_qty, norm_name, parse_qty
+from .units import MEASURED, canon_unit, kitchen_convert, convert, fmt_qty, norm_name, parse_qty
 
 PRESENCE_CATEGORIES = {"Специи и приправы", "Масла и уксусы", "Соусы"}
 PRESENCE_WORDS = ("соль", "специ", "приправ", "соус", "паприка", "куркума", "корица", "уксус",
@@ -536,7 +536,7 @@ def _recipe_needs(conn, recipe_id: int, factor: float) -> dict[int, dict]:
     """Потребность рецепта по продуктам: {product_id: {qty, unit, known, names, mismatch}}."""
     needs: dict[int, dict] = {}
     rows = conn.execute(
-        "SELECT ri.*, p.name AS pname, p.unit AS punit, p.track_mode FROM recipe_ingredients ri"
+        "SELECT ri.*, p.name AS pname, p.unit AS punit, p.track_mode, p.category AS pcat FROM recipe_ingredients ri"
         " JOIN products p ON p.id = ri.product_id WHERE ri.recipe_id=? AND ri.optional=0 ORDER BY ri.position",
         (recipe_id,),
     ).fetchall()
@@ -548,7 +548,12 @@ def _recipe_needs(conn, recipe_id: int, factor: float) -> dict[int, dict]:
         if q is None:
             n["known"] = False
         elif u != r["punit"]:
-            n["mismatch"] = True
+            # кухонные меры: ст. л./ч. л./стакан → г, мл или «кубики по 1 ч. л.»
+            k = kitchen_convert(r["qty"], r["unit"], r["punit"], grain="Круп" in (r["pcat"] or ""))
+            if k is None:
+                n["mismatch"] = True
+            else:
+                n["qty"] += k * factor
         else:
             n["qty"] += q * factor
     return needs
@@ -655,7 +660,7 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
         " FROM products p LEFT JOIN stock s ON s.product_id = p.id LEFT JOIN categories c ON c.name = p.category"
         " ORDER BY p.category, p.name"
     ).fetchall()
-    needed = plan_needs_missing(conn, today)
+    needed = plan_needs_missing(conn, today) if include_empty == "plan" else {}
     out = []
     for r in rows:
         if category and norm_name(category) not in norm_name(r["category"] or ""):

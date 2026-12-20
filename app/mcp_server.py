@@ -48,7 +48,7 @@ def _today() -> str:
 
 @mcp.tool()
 def get_stock(category: str | None = None) -> Any:
-    """Текущие запасы. Закончившиеся не показываются, кроме нужных для плана (missing=true, needed_for).
+    """Текущие запасы. Закончившиеся (0) не показываются — недостающее для плана смотри в get_shopping_list.
     spoils_soon/spoils_on — скоро испортится (у хлеба срок считается сам); non_food — хозтовары.
     category — фильтр по категории (часть названия, напр. «Молочка»).
     Поля: qty/unit, conf (exact|approx|check), presence (есть/нет, не считается), spoils_soon, expires;
@@ -185,7 +185,7 @@ def mark_cooked(date: str, recipe: str, servings: float | None = None, split: di
     """Отметить, что блюдо приготовлено: списывает ингредиенты из запасов (не ниже 0, presence не трогает;
     сначала незамороженную часть, потом из морозилки)
     и записывает КБЖУ в питание каждому человеку (по умолчанию порции делятся поровну;
-    split = {"Денис": 1.5, "Второй": 0.5} — кто сколько порций съел). Что не удалось списать — в not_deducted,
+    split = {"Денис": 1.5, "Лана": 0.5} — кто сколько порций съел). Что не удалось списать — в not_deducted,
     такие продукты помечаются check. Отмена (и списания, и записи питания) — undo_event(event_id)."""
     return _run(domain.cook_by_date, date, recipe, servings, created_by="mcp", split=split)
 
@@ -204,7 +204,7 @@ def get_shopping_list(days: int = 7) -> Any:
 
 @mcp.tool()
 def get_nutrition(person: str, from_date: str, to_date: str) -> Any:
-    """КБЖУ человека по дням за период и его цели. person: «Денис» или «Второй» (имя из people)."""
+    """КБЖУ человека по дням за период и его цели. person: «Денис» или «Лана» (имя из people)."""
     return _run(domain.get_nutrition, person, from_date, to_date)
 
 

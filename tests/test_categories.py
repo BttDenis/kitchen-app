@@ -83,10 +83,27 @@ def test_bread_shelf_and_spoiling(conn):
     assert "Фольга" not in str(sug)
 
 
-def test_missing_shown_only_for_plan(conn):
+def test_zero_stock_hidden_even_if_planned(conn):
     d.upsert_recipe(conn, "Сырники", 2, [{"name": "Творог", "qty": 400, "unit": "г"}])
     d.create_product(conn, "Сметана", "г")
     d.set_plan(conn, "2099-01-01", "Сырники")
     s = {i["name"]: i for i in d.get_stock(conn)}
-    assert s["Творог"]["missing"] and s["Творог"]["needed_for"][0]["dish"] == "Сырники"
-    assert "Сметана" not in s
+    assert "Творог" not in s and "Сметана" not in s
+
+
+def test_cooked_converts_kitchen_measures(conn):
+    """Баг 19.12: «1 стакан» гречки и «2 ст. л.» песто-кубиков не списывались (единицы «не сравнимы»)."""
+    d.add_purchase(conn, None, "2026-12-19", [
+        {"name": "Гречка", "qty": 1200, "unit": "г", "category": "Крупы, макароны, бобовые"},
+        {"name": "Песто кубики", "qty": 19, "unit": "кубиков по ~1 ч. л.", "category": "Заморозка и полуфабрикаты"},
+        {"name": "Йогурт", "qty": 500, "unit": "г"}])
+    d.upsert_recipe(conn, "Гречка с песто", 2, [{"name": "Гречка", "qty": 1, "unit": "стакан"},
+                                               {"name": "Песто кубики", "qty": 2, "unit": "ст. л."},
+                                               {"name": "Йогурт", "qty": 3.5, "unit": "ст. л."}])
+    pl = d.set_plan(conn, "2026-12-19", "Гречка с песто")
+    pid = pl["plan_id"]
+    r = d.mark_cooked(conn, pid)
+    got = {x["name"]: x["qty"] for x in r["deducted"]}
+    assert got == {"Гречка": 180, "Песто кубики": 6, "Йогурт": 52.5}
+    assert r["not_deducted"] == []
+    assert conn.execute("SELECT COUNT(*) FROM event_lines WHERE event_id=?", (r["event_id"],)).fetchone()[0] >= 3

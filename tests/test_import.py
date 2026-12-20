@@ -23,7 +23,7 @@ def test_import_is_idempotent(conn):
     # EATEN → cooked без списания
     plan = d.get_plan(conn, "2026-12-18", "2026-12-18")
     assert plan[0]["status"] == "cooked"
-    assert {p["name"] for p in conn.execute("SELECT name FROM people")} == {"Денис", "Второй"}
+    assert {p["name"] for p in conn.execute("SELECT name FROM people")} == {"Денис", "Лана"}
     # диапазон сохранён текстом и числом
     row = conn.execute("SELECT qty, qty_text FROM recipe_ingredients WHERE name_raw='Бекон кубиками'").fetchone()
     assert row["qty_text"] == "150–200" and row["qty"] == 175

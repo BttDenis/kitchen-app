@@ -60,7 +60,7 @@ def test_plan_cook_writes_intake_and_undo(c):
     item = next(x for x in plan if x["plan_id"] == p["plan_id"])
     assert item["ingredients"] and any(i["have"] for i in item["ingredients"])
     r = c.post(f"/api/plan/{p['plan_id']}/cook", json={"split": {"1": 1.5, "2": 0.5}}).json()
-    assert {x["person"]: x["servings"] for x in r["intake"]} == {"Денис": 1.5, "Второй": 0.5}
+    assert {x["person"]: x["servings"] for x in r["intake"]} == {"Денис": 1.5, "Лана": 0.5}
     n = c.get(f"/api/nutrition/1?from={TODAY}&to={TODAY}").json()
     assert n[0]["kcal"] == 960 and n[0]["auto"] is True          # 640 ккал × 1.5
     item = next(x for x in c.get("/api/plan").json() if x["plan_id"] == p["plan_id"])

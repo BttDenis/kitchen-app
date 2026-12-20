@@ -115,7 +115,7 @@ def run(conn, data: dict) -> dict:
 
     # 7. люди: цели одинаковые-заглушки, Денис поправит
     t = data.get("TARGETS", {})
-    for person in ("Денис", "Второй"):
+    for person in ("Денис", "Лана"):
         if not conn.execute("SELECT 1 FROM people WHERE name=?", (person,)).fetchone():
             conn.execute("INSERT INTO people(name, kcal_target, protein_target, fat_target, carbs_target, fiber_target)"
                          " VALUES (?,?,?,?,?,?)", (person, t.get("kcal"), t.get("p"), t.get("f"), t.get("c"), t.get("fiber")))

@@ -93,3 +93,35 @@ def fmt_qty(q: float | None):
         return None
     r = round(q, 2)
     return int(r) if r == int(r) else r
+
+
+# Кухонные меры в мл (для сыпучего/вязкого считаем 1 мл ≈ 1 г, у круп стакан ≈ 180 г)
+SPOON_ML = {"ст. л.": 15.0, "ч. л.": 5.0, "стакан": 200.0}
+_PACK_SPOON_RE = re.compile(rf"по\s+~?\s*({_NUM})\s*(ст\.?\s*л\.?|ч\.?\s*л\.?|стакан\w*)\s*$")
+
+
+def _spoon(unit: str) -> float | None:
+    u = canon_unit(unit)[0]
+    return SPOON_ML.get(u)
+
+
+def kitchen_convert(qty: float | None, unit, target, grain: bool = False) -> float | None:
+    """Пересчёт кухонных мер в единицу продукта: 2 ст. л. → 30 г; 1 стакан крупы → 180 г;
+    2 ст. л. → 6 «кубиков по 1 ч. л.». None — если пересчитать нельзя (пакет, пачка…)."""
+    if qty is None:
+        return None
+    ml = _spoon(unit)
+    if ml is None:
+        return None
+    if canon_unit(unit)[0] == "стакан" and grain:
+        ml = 180.0
+    total = qty * ml
+    tu, tf = canon_unit(target)
+    if tu in ("г", "мл"):
+        return total / tf
+    m = _PACK_SPOON_RE.search(re.sub(r"\s+", " ", str(target or "").strip().lower()))
+    if m:
+        per = float(m.group(1).replace(",", ".")) * (_spoon(m.group(2)) or 0)
+        return total / per if per else None
+    t = _spoon(target)
+    return total / t if t else None
