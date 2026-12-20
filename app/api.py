@@ -4,13 +4,20 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from . import db, domain
 from .units import fmt_qty, norm_name
 
-router = APIRouter(prefix="/api")
+
+def no_store(response: Response):
+    """Данные всегда свежие: браузер не должен отдавать старый ответ."""
+    response.headers["Cache-Control"] = "no-store"
+
+
+router = APIRouter(prefix="/api", dependencies=[Depends(no_store)])
+
 
 def call(fn, *args, **kwargs):
     try:

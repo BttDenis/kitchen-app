@@ -24,14 +24,29 @@ const S = { cats: [], icons: {}, stock: [], plan: [], recipes: [], shop: null, p
   nutrDate: today(), homeCat: "Все", homeQ: "", bookQ: "", shopDays: 7 };
 
 /* ---------------- сеть, тосты, диалоги ---------------- */
+const seen = {};       // путь → последний ответ, который показан на экране
+const ready = new Map(); // путь → ответ, уже полученный автообновлением
+let writes = 0;        // счётчик изменений: ответ, запрошенный до изменения, показывать нельзя
 async function api(method, path, body) {
-  const r = await fetch("/api" + path, {
-    method, credentials: "same-origin",
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  if (method === "GET" && ready.has(path)) {
+    seen[path] = ready.get(path);
+    return JSON.parse(seen[path]);
+  }
+  if (method !== "GET") writes++;
+  let r;
+  try {
+    r = await fetch("/api" + path, {
+      method, credentials: "same-origin", cache: "no-store",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } finally { if (method !== "GET") writes++; }
   let data = null;
-  try { data = await r.json(); } catch (e) { /* пусто */ }
+  try {
+    const text = await r.text();
+    data = JSON.parse(text);
+    if (method === "GET" && r.ok) seen[path] = text;
+  } catch (e) { /* пусто */ }
   if (!r.ok) {
     const msg = (data && (data.detail?.[0]?.msg || data.detail)) || ("Ошибка " + r.status);
     toast(typeof msg === "string" ? msg : "Ошибка запроса");
@@ -217,7 +232,7 @@ async function addProduct() {
 
 /* ================= ПЛАН ================= */
 async function loadPlan() {
-  const [plan, recipes] = await Promise.all([api("GET", "/plan?days_back=7&days_ahead=60"), S.recipes.length ? S.recipes : api("GET", "/recipes")]);
+  const [plan, recipes] = await Promise.all([api("GET", "/plan?days_back=7&days_ahead=60"), api("GET", "/recipes")]);
   S.plan = plan; S.recipes = recipes;
   renderPlan();
 }
@@ -460,14 +475,18 @@ function renderShop() {
 }
 
 /* ================= ПИТАНИЕ ================= */
+function nutrPath(person, d) {
+  const mStart = d.slice(0, 8) + "01";
+  const mEnd = iso(new Date(pd(mStart).getFullYear(), pd(mStart).getMonth() + 1, 0));
+  return `/nutrition/${person}?from=${mStart}&to=${mEnd}`;
+}
+
 async function loadNutr() {
   S.people = await api("GET", "/people");
   if (!S.people.length) { $("#nutr").innerHTML = `<div class="empty">Нет людей</div>`; return; }
   if (!S.person || !S.people.some(p => p.id === S.person)) S.person = S.people[0].id;
   const p = S.people.find(x => x.id === S.person);
-  const d = S.nutrDate, mStart = d.slice(0, 8) + "01";
-  const mEnd = iso(new Date(pd(mStart).getFullYear(), pd(mStart).getMonth() + 1, 0));
-  const rows = await api("GET", `/nutrition/${p.id}?from=${mStart}&to=${mEnd}`);
+  const rows = await api("GET", nutrPath(p.id, S.nutrDate));
   renderNutr(p, rows);
 }
 
@@ -543,7 +562,111 @@ async function addIntake(p) {
 
 /* ---------------- старт ---------------- */
 openTab(location.hash.slice(1) || "home");
-// счётчики на остальных вкладках
-api("GET", "/shopping?days=7").then(s => { const n = s.items.filter(i => !i.checked).length + s.extra.filter(x => !x.checked).length; $("#c-shop").textContent = n || ""; }).catch(() => {});
-api("GET", "/plan?days_back=0&days_ahead=60").then(p => { $("#c-plan").textContent = p.filter(x => x.status === "planned").length || ""; }).catch(() => {});
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+/* ---------------- автообновление ----------------
+   Данные меняет и Claude (через MCP), и второй телефон: перечитываем открытую вкладку при возврате в приложение
+   и раз в 30 с, пока она видна. Перерисовываем, только если что-то изменилось и человек ничего не вводит. */
+const PATHS = {
+  home: () => ["/categories", "/stock"],
+  plan: () => ["/plan?days_back=7&days_ahead=60", "/recipes"],
+  book: () => ["/recipes", "/queue"],
+  shop: () => [`/shopping?days=${S.shopDays}`],
+  nutr: () => ["/people", ...(S.person ? [nutrPath(S.person, S.nutrDate)] : [])],
+};
+const getText = path => fetch("/api" + path, { credentials: "same-origin", cache: "no-store" })
+  .then(r => r.ok ? r.text() : Promise.reject(new Error(r.status)));
+const currentTab = () => $("main section.on")?.id;
+
+let lastInput = 0;
+document.addEventListener("input", () => { lastInput = Date.now(); }, true);
+function isBusy() {
+  if ($("#dlg").open) return true;
+  if ($$("#extra-form input").some(x => x.value)) return true;
+  const a = document.activeElement;
+  if (!a?.matches("main input:not([type=checkbox]), main select, main textarea")) return false;
+  // на телефоне перерисовка закрыла бы клавиатуру; на компьютере фокус в поиске возвращаем
+  return a.type !== "search" || !matchMedia("(hover:hover)").matches || Date.now() - lastInput < 5000;
+}
+
+/** Перерисовать вкладку, сохранив раскрытые списки, место прокрутки и фокус в поиске. */
+async function keepView(tab, render) {
+  const el = $("#" + tab);
+  const keyed = (sel, name) => {
+    const n = {};
+    return $$(sel, el).map(x => { const k = name(x); n[k] = (n[k] || 0) + 1; return [k + "#" + n[k], x]; });
+  };
+  const details = () => keyed("details", x => {
+    const box = x.closest(".meal, .card");
+    return [x.closest(".day")?.querySelector(".date")?.textContent, box?.querySelector(".dn, h3")?.textContent,
+      x.querySelector("summary").textContent.replace(/[\d()]/g, "").slice(0, 20)].join("|");
+  });
+  const marks = () => keyed("h3, .date, .dn, .nm", x => (x.firstChild?.textContent ?? "").replace(/^\d+\. /, ""));
+  const open = new Set(details().filter(([, x]) => x.open).map(([k]) => k));
+  const y = window.scrollY, chips = $(".chips", el)?.scrollLeft;
+  const anchor = y > 0 ? marks().map(([k, x]) => [k, x.getBoundingClientRect()]).find(([, r]) => r.height && r.top >= 60) : null;
+  const a = document.activeElement, focus = a && el.contains(a) && a.id ? [a.id, a.selectionStart, a.selectionEnd] : null;
+  await render();
+  details().forEach(([k, x]) => { if (open.has(k)) x.open = true; });
+  if (chips) $(".chips", el).scrollLeft = chips;
+  const f = focus && $("#" + focus[0]);
+  if (f) {
+    f.focus({ preventScroll: true });
+    if (focus[1] != null) f.setSelectionRange(focus[1], focus[2]);
+  }
+  window.scrollTo(0, y);
+  const same = anchor && marks().find(([k]) => k === anchor[0]);
+  if (same) window.scrollBy(0, same[1].getBoundingClientRect().top - anchor[1].top);
+}
+
+let refreshing = false, shownDay = today();
+async function refresh() {
+  if (refreshing || document.hidden || isBusy()) return;
+  refreshing = true;
+  const tab = currentTab(), paths = PATHS[tab](), w = writes;
+  try {
+    const fresh = await Promise.all(paths.map(getText));
+    if (w !== writes || tab !== currentTab() || isBusy() || paths.join() !== PATHS[tab]().join()) return;
+    if (shownDay === today() && paths.every((p, i) => seen[p] === fresh[i])) return;
+    shownDay = today();
+    paths.forEach((p, i) => ready.set(p, fresh[i]));
+    await keepView(tab, LOADERS[tab]);
+  } catch (e) { /* нет связи — попробуем в следующий раз */
+  } finally {
+    ready.clear();
+    refreshing = false;
+  }
+}
+
+/** Счётчики на остальных вкладках. */
+async function counters() {
+  const [shop, plan] = (await Promise.all(["/shopping?days=7", "/plan?days_back=0&days_ahead=60"].map(getText))).map(x => JSON.parse(x));
+  if (currentTab() !== "shop") $("#c-shop").textContent = [...shop.items, ...shop.extra].filter(i => !i.checked).length || "";
+  if (currentTab() !== "plan") $("#c-plan").textContent = plan.filter(x => x.status === "planned").length || "";
+}
+counters().catch(() => {});
+
+/* новая версия приложения: service worker обновился → перезагружаемся, когда человек ничего не вводит */
+let swReg = null, swChecked = Date.now(), outdated = false;
+const reloadIfOutdated = () => { if (outdated && !isBusy()) location.reload(); };
+async function checkVersion() {
+  const html = await fetch("/", { credentials: "same-origin", cache: "no-store" }).then(r => r.ok ? r.text() : "");
+  outdated = html.includes("/static/app.js") && !html.includes($("script[src*='app.js']").getAttribute("src"));
+  reloadIfOutdated();
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").then(r => { swReg = r; }).catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => checkVersion().catch(() => {}));
+}
+function wake() {
+  if (document.hidden) return;
+  reloadIfOutdated();
+  refresh();
+  if (Date.now() - swChecked > 60000) {
+    swChecked = Date.now();
+    swReg?.update().catch(() => {});
+    counters().catch(() => {});
+  }
+}
+document.addEventListener("visibilitychange", wake);
+["focus", "pageshow", "online"].forEach(e => window.addEventListener(e, wake));
+setInterval(wake, 30000);

@@ -133,3 +133,13 @@ def test_freeze_endpoints(c):
     assert c.post("/api/stock/freeze", json={"product": "Гречка «Житница»", "frozen": False}).status_code == 400
     plan = c.get("/api/plan").json()
     assert all("steps" in p for p in plan)
+
+
+def test_api_not_cached_and_shell_versions_match(c):
+    """API не кэшируется; версия файлов в index.html и в service worker одна и та же."""
+    import re
+    assert c.get("/api/queue").headers["cache-control"] == "no-store"
+    assert c.get("/").headers["cache-control"] == "no-cache" == c.get("/sw.js").headers["cache-control"]
+    index, sw = c.get("/").text, c.get("/sw.js").text
+    ver = set(re.findall(r"\?v=(\d+)", index + sw)) | set(re.findall(r"kitchen-static-v(\d+)", sw))
+    assert len(ver) == 1

@@ -164,3 +164,21 @@ def test_upsert_recipe_reports_possible_duplicates(conn):
     d.merge_products(conn, "Сахар", "Сахар мелкий Diamant Feinster Zucker")
     r = d.upsert_recipe(conn, "Боул", 2, ings)                 # после склейки имя — алиас
     assert r["new_products"] == [] and "possible_duplicates" not in r
+
+
+def test_pack_qty_converts_can_to_grams(conn):
+    """«1 банка» в рецепте и в чеке = pack_qty граммов продукта; в рецепте остаётся «1 банка»."""
+    d.create_product(conn, "Шпроты в масле", "г", "Консервы")
+    d.add_purchase(conn, "lidl", "2026-12-20", [{"name": "Шпроты в масле", "qty": 160, "unit": "г"}])
+    d.upsert_recipe(conn, "Запеканка", 2, [{"name": "Шпроты в масле", "qty": 1, "unit": "банка"}])
+    d.set_plan(conn, "2026-12-20", "Запеканка", 4)
+    today = d.date(2026, 12, 20)
+    need = lambda: [i for i in d.shopping_list(conn, 7, today)["items"] if i["name"] == "Шпроты в масле"]
+    assert need() == []                                        # без размера банки единицы не сравнимы
+    d.set_pack_qty(conn, "Шпроты в масле", 160)
+    assert (need()[0]["qty"], need()[0]["unit"]) == (160, "г")  # 2 банки нужно, одна есть
+    d.add_purchase(conn, "lidl", "2026-12-20", [{"name": "Шпроты в масле", "qty": 1, "unit": "банка"}])
+    assert need() == []
+    assert d.current_qty(conn, d.find_product(conn, "Шпроты в масле")["id"]) == 320
+    ing = d.get_recipe(conn, "Запеканка")["ingredients"][0]
+    assert (ing["qty"], ing["unit"]) == ("1", "банка")

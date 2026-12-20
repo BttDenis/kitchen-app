@@ -500,6 +500,8 @@ def add_purchase(conn, store: str | None, date_: str, lines: list[dict], source:
         qty = parse_qty(ln.get("qty"))
         p, created = get_or_create_product(conn, name, ln.get("unit"), ln.get("category"))
         q, u = convert(qty if qty is not None else 1.0, ln.get("unit") or p["unit"])
+        if u != p["unit"] and (packed := pack_convert(q, u, p["pack_qty"])) is not None:
+            q, u = packed, p["unit"]
         has_history = conn.execute("SELECT 1 FROM event_lines WHERE product_id=?", (p["id"],)).fetchone()
         if u and u != p["unit"] and not has_history:
             conn.execute("UPDATE products SET unit=? WHERE id=?", (u, p["id"]))
@@ -546,11 +548,30 @@ def adjust_stock(conn, product: str, qty: float | None = None, delta: float | No
     return {"event_id": eid, "name": p["name"], "qty": fmt_qty(current_qty(conn, p["id"])), "unit": p["unit"]}
 
 
+PACK_UNITS = {"банка", "пачка", "упаковка", "пакет", "бутылка"}
+
+
+def pack_convert(qty: float | None, unit, pack_qty: float | None) -> float | None:
+    """1 банка → pack_qty в единице продукта; None — если размер упаковки не задан или мера не упаковка."""
+    if qty is None or not pack_qty or canon_unit(unit)[0] not in PACK_UNITS:
+        return None
+    return qty * pack_qty
+
+
+def set_pack_qty(conn, product: str, qty: float | None) -> dict:
+    """Сколько единиц продукта в одной банке/пачке/упаковке; None — убрать."""
+    if qty is not None and qty <= 0:
+        raise ValueError("qty должно быть больше 0")
+    p = product_by_name(conn, product)
+    conn.execute("UPDATE products SET pack_qty=? WHERE id=?", (qty, p["id"]))
+    return {"name": p["name"], "pack_qty": fmt_qty(qty), "unit": p["unit"]}
+
+
 def _recipe_needs(conn, recipe_id: int, factor: float) -> dict[int, dict]:
     """Потребность рецепта по продуктам: {product_id: {qty, unit, known, names, mismatch}}."""
     needs: dict[int, dict] = {}
     rows = conn.execute(
-        "SELECT ri.*, p.name AS pname, p.unit AS punit, p.track_mode, p.category AS pcat FROM recipe_ingredients ri"
+        "SELECT ri.*, p.name AS pname, p.unit AS punit, p.track_mode, p.category AS pcat, p.pack_qty FROM recipe_ingredients ri"
         " JOIN products p ON p.id = ri.product_id WHERE ri.recipe_id=? AND ri.optional=0 ORDER BY ri.position",
         (recipe_id,),
     ).fetchall()
@@ -564,6 +585,8 @@ def _recipe_needs(conn, recipe_id: int, factor: float) -> dict[int, dict]:
         elif u != r["punit"]:
             # кухонные меры: ст. л./ч. л./стакан → г, мл или «кубики по 1 ч. л.»
             k = kitchen_convert(r["qty"], r["unit"], r["punit"], grain="Круп" in (r["pcat"] or ""))
+            if k is None:
+                k = pack_convert(r["qty"], r["unit"], r["pack_qty"])
             if k is None:
                 n["mismatch"] = True
             else:
