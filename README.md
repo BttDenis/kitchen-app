@@ -19,6 +19,10 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - **Покупки** — план на 3/7/14 дней минус запасы + добавленное вручную; галочки хранятся на сервере.
 - **Питание** — по человеку: день (КБЖУ + клетчатка против целей), список съеденного, добавить/удалить,
   сводка за месяц; имя и цели редактируются.
+- **Заморозка**: ❄️ в строке продукта — заморозить/разморозить всё; в «⋯» — сколько из остатка в морозилке
+  и как размораживать (накануне в холодильник / за 1–2 ч при комнатной / сразу из морозилки; по умолчанию по
+  категории). В плане — «❄️ Разморозить» у блюда, напоминание «На завтра: достать из морозилки» накануне и
+  шаг «Разморозка» перед рецептом. Готовка списывает сначала незамороженное, потом из морозилки.
 - PWA: manifest + service worker (кэширует только статику, `/api` никогда). Тема — по системе.
   На телефоне вкладки внизу.
 
@@ -41,7 +45,7 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
   путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
 - `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
-- Инструменты (16): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+- Инструменты (18, включая freeze_product и defrost_product): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
   upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
   add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
 - `mark_cooked` также записывает КБЖУ каждому человеку (поровну или `split`); `undo_event` убирает и это.

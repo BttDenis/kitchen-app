@@ -1,6 +1,7 @@
 """REST JSON для веб-приложения. Вся логика — в domain.py; здесь только тонкие обёртки."""
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, Query
@@ -73,6 +74,27 @@ def stock_spoils(s: Spoils):
     return call(fn)
 
 
+class Freeze(BaseModel):
+    product: str
+    qty: float | None = None      # None — всё
+    frozen: bool = True           # False — разморозить
+
+
+@router.post("/stock/freeze")
+def stock_freeze(f: Freeze):
+    return call(domain.set_frozen, f.product, f.qty, f.frozen, created_by="web")
+
+
+class DefrostMode(BaseModel):
+    product: str
+    mode: str | None = None       # fridge | room | none | None (по категории)
+
+
+@router.post("/products/defrost")
+def product_defrost(d: DefrostMode):
+    return call(domain.set_defrost_mode, d.product, d.mode)
+
+
 class NewProduct(BaseModel):
     name: str
     category: str | None = None
@@ -127,6 +149,7 @@ def _plan_details(conn, from_: str, to: str) -> list[dict]:
                          "have": have, "buy": flag == "купить"})
         it["ingredients"] = ings
         it["type"] = r["type"]
+        it["steps"] = json.loads(r["steps"] or "[]")
         it["kcal"] = r["kcal_portion"]
         it["portions"] = fmt_qty(r["servings"])
         if it["status"] == "cooked":

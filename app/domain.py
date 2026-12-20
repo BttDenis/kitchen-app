@@ -124,6 +124,86 @@ def current_qty(conn, product_id: int) -> float:
     return float(r["qty"]) if r and r["qty"] is not None else 0.0
 
 
+def frozen_qty(conn, product_id: int) -> float:
+    """Сколько из остатка лежит в морозилке (не больше всего остатка)."""
+    unit = conn.execute("SELECT unit FROM products WHERE id=?", (product_id,)).fetchone()["unit"]
+    r = conn.execute("SELECT qty, frozen_qty FROM v_stock_from_events WHERE product_id=? AND unit=?",
+                     (product_id, unit)).fetchone()
+    if not r or r["frozen_qty"] is None:
+        return 0.0
+    return max(0.0, min(float(r["frozen_qty"]), float(r["qty"] or 0)))
+
+
+def split_deduction(conn, product_id: int, amount: float, unit: str) -> list[tuple]:
+    """Строки списания amount (>0): сначала из незамороженной части, потом из морозилки."""
+    fz = frozen_qty(conn, product_id)
+    fresh = max(current_qty(conn, product_id) - fz, 0.0)
+    take_fresh = min(amount, fresh)
+    take_frozen = min(amount - take_fresh, fz)
+    rest = amount - take_fresh - take_frozen  # остаток сверх запаса (например, ручная корректировка в минус)
+    lines = []
+    if take_fresh + rest > 0:
+        lines.append((product_id, -(take_fresh + rest), unit, 0))
+    if take_frozen > 0:
+        lines.append((product_id, -take_frozen, unit, 1))
+    return lines
+
+
+DEFROST_TEXT = {
+    "fridge": "переложить в холодильник накануне вечером (12–24 ч)",
+    "room": "достать за 1–2 часа до готовки",
+    "none": "можно сразу из морозилки",
+}
+_FRIDGE_CATS = {"Мясо", "Птица", "Рыба и морепродукты", "Колбасы и деликатесы"}
+_ROOM_CATS = {"Мука и выпечка"}
+_NONE_CATS = {"Овощи и зелень", "Фрукты и ягоды", "Заморозка и полуфабрикаты"}
+
+
+def default_defrost(name: str, category: str | None) -> str:
+    n = norm_name(name)
+    if category in _FRIDGE_CATS or any(w in n for w in ("фарш", "мясо", "курин", "кури", "лосос", "рыб",
+                                                           "кревет", "филе", "ребр", "свинин", "говяд", "индей")):
+        return "fridge"
+    if category in _ROOM_CATS or any(w in n for w in ("хлеб", "булк", "булоч", "выпечк", "лаваш", "тесто")):
+        return "room"
+    if category in _NONE_CATS or any(w in n for w in ("ягод", "зелень", "укроп", "петруш", "овощ", "картоф",
+                                                         "песто", "горош", "кукуруз", "шпинат")):
+        return "none"
+    return "fridge"
+
+
+def defrost_mode(product) -> str:
+    return product["defrost"] or default_defrost(product["name"], product["category"])
+
+
+def set_frozen(conn, product: str, qty: float | None = None, frozen: bool = True,
+               created_by: str | None = None) -> dict:
+    """Заморозить (frozen=True) или разморозить qty продукта; qty=None — всё, что можно."""
+    p = product_by_name(conn, product)
+    total, fz = current_qty(conn, p["id"]), frozen_qty(conn, p["id"])
+    avail = (total - fz) if frozen else fz
+    amount = avail if qty is None else min(float(qty), avail)
+    if amount <= 0:
+        raise ValueError("Нечего замораживать" if frozen else "В морозилке этого нет")
+    sign = 1 if frozen else -1
+    eid = create_event(conn, "adjust", date.today().isoformat(),
+                       [(p["id"], -sign * amount, p["unit"], 0), (p["id"], sign * amount, p["unit"], 1)],
+                       "freeze" if frozen else "defrost", created_by,
+                       note=("Заморожено" if frozen else "Разморожено") + f" {fmt_qty(amount)} {p['unit']}")
+    recompute_stock(conn, p["id"])
+    return {"event_id": eid, "name": p["name"], "qty": fmt_qty(current_qty(conn, p["id"])),
+            "frozen_qty": fmt_qty(frozen_qty(conn, p["id"])), "unit": p["unit"]}
+
+
+def set_defrost_mode(conn, product: str, mode: str | None) -> dict:
+    if mode not in (None, "", "fridge", "room", "none"):
+        raise ValueError("mode: fridge | room | none")
+    p = product_by_name(conn, product)
+    conn.execute("UPDATE products SET defrost=? WHERE id=?", (mode or None, p["id"]))
+    p = conn.execute("SELECT * FROM products WHERE id=?", (p["id"],)).fetchone()
+    return {"name": p["name"], "defrost": defrost_mode(p), "custom": bool(p["defrost"])}
+
+
 def recompute_stock(conn, product_id: int, confidence: str | None = None,
                     expires: str | None = None, spoils_soon: bool | None = None) -> None:
     """Пересчитывает кэш stock для продукта из событий."""
@@ -134,6 +214,7 @@ def recompute_stock(conn, product_id: int, confidence: str | None = None,
     ).fetchone()
     if other_units and confidence is None:
         confidence = "check"
+    fz = frozen_qty(conn, product_id)
     existing = conn.execute("SELECT * FROM stock WHERE product_id=?", (product_id,)).fetchone()
     if existing is None:
         conn.execute(
@@ -147,12 +228,13 @@ def recompute_stock(conn, product_id: int, confidence: str | None = None,
             " updated_at=datetime('now') WHERE product_id=?",
             (qty, p["unit"], confidence, None if spoils_soon is None else int(spoils_soon), expires, product_id),
         )
+    conn.execute("UPDATE stock SET frozen_qty=? WHERE product_id=?", (fz, product_id))
     if qty <= 0:
         # закончилось — срок годности больше не актуален
         conn.execute("UPDATE stock SET expires=NULL, spoils_soon=0 WHERE product_id=? AND qty<=0", (product_id,))
 
 
-def create_event(conn, type_: str, date_: str, lines: list[tuple[int, float, str]], source: str | None = None,
+def create_event(conn, type_: str, date_: str, lines: list[tuple], source: str | None = None,
                  created_by: str | None = None, note: str | None = None, plan_id: int | None = None) -> int:
     cur = conn.execute(
         "INSERT INTO events(type, date, source, created_by, note, plan_id) VALUES (?,?,?,?,?,?)",
@@ -160,8 +242,8 @@ def create_event(conn, type_: str, date_: str, lines: list[tuple[int, float, str
     )
     eid = cur.lastrowid
     conn.executemany(
-        "INSERT INTO event_lines(event_id, product_id, delta, unit) VALUES (?,?,?,?)",
-        [(eid, pid, delta, unit) for pid, delta, unit in lines],
+        "INSERT INTO event_lines(event_id, product_id, delta, unit, frozen) VALUES (?,?,?,?,?)",
+        [(eid, l[0], l[1], l[2], int(l[3]) if len(l) > 3 else 0) for l in lines],
     )
     return eid
 
@@ -218,8 +300,8 @@ def adjust_stock(conn, product: str, qty: float | None = None, delta: float | No
     d = (qty * f - cur) if qty is not None else delta * f
     if kind == "waste" and d > 0:
         d = -d
-    eid = create_event(conn, kind, date_ or date.today().isoformat(), [(p["id"], d, p["unit"])],
-                       "manual", created_by, note=reason)
+    lines = split_deduction(conn, p["id"], -d, p["unit"]) if d < 0 else [(p["id"], d, p["unit"])]
+    eid = create_event(conn, kind, date_ or date.today().isoformat(), lines, "manual", created_by, note=reason)
     recompute_stock(conn, p["id"], confidence="exact" if qty is not None else None)
     return {"event_id": eid, "name": p["name"], "qty": fmt_qty(current_qty(conn, p["id"])), "unit": p["unit"]}
 
@@ -270,7 +352,7 @@ def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | 
         avail = max(current_qty(conn, pid), 0.0)
         take = min(n["qty"], avail)
         if take > 0:
-            lines.append((pid, -take, n["unit"]))
+            lines.extend(split_deduction(conn, pid, take, n["unit"]))
             deducted.append({"name": n["name"], "qty": fmt_qty(take), "unit": n["unit"]})
         if n["qty"] > avail + 1e-9:
             to_check.add(pid)
@@ -342,7 +424,7 @@ def _spoils(row, today: date) -> bool:
 def get_stock(conn, category: str | None = None, today: date | None = None, include_empty: bool = False) -> list[dict]:
     today = today or date.today()
     rows = conn.execute(
-        "SELECT p.name, p.category, p.track_mode, s.* FROM stock s JOIN products p ON p.id = s.product_id"
+        "SELECT p.name, p.category, p.track_mode, p.defrost, s.* FROM stock s JOIN products p ON p.id = s.product_id"
         " ORDER BY p.category, p.name"
     ).fetchall()
     out = []
@@ -355,7 +437,12 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
                 "conf": r["confidence"]}
         if r["track_mode"] == "presence":
             item["presence"] = True
-        if _spoils(r, today):
+        fz = max(0.0, min(r["frozen_qty"] or 0, r["qty"]))
+        if fz > 0:
+            item["frozen_qty"] = fmt_qty(fz)
+            item["frozen"] = "all" if fz >= r["qty"] - 1e-9 else "part"
+            item["defrost"] = defrost_mode(r)
+        if _spoils(r, today) and item.get("frozen") != "all":
             item["spoils_soon"] = True
         if r["expires"]:
             item["expires"] = r["expires"]
@@ -465,6 +552,36 @@ def list_recipes(conn) -> list[dict]:
 
 # ---------------------------------------------------------------- план
 
+def plan_defrost(conn, plan_id: int) -> list[dict]:
+    """Что разморозить к блюду из плана: продукты, у которых незамороженной части не хватает."""
+    pl = conn.execute("SELECT pl.*, r.servings AS rservings FROM plan pl JOIN recipes r ON r.id=pl.recipe_id"
+                      " WHERE pl.id=?", (plan_id,)).fetchone()
+    if not pl or pl["status"] != "planned":
+        return []
+    out = []
+    factor = (pl["servings"] or pl["rservings"]) / (pl["rservings"] or 1)
+    for pid, n in _recipe_needs(conn, pl["recipe_id"], factor).items():
+        fz = frozen_qty(conn, pid)
+        if fz <= 0:
+            continue
+        p = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        mode = defrost_mode(p)
+        if mode == "none":
+            continue
+        fresh = current_qty(conn, pid) - fz
+        if n["known"] and not n["mismatch"]:
+            if fresh >= n["qty"] - 1e-9:
+                continue
+            amount = min(n["qty"] - max(fresh, 0), fz)
+        else:
+            if fresh > 0:
+                continue
+            amount = None
+        out.append({"name": p["name"], "mode": mode, "how": DEFROST_TEXT[mode],
+                    **({"qty": fmt_qty(amount), "unit": p["unit"]} if amount else {})})
+    return out
+
+
 def get_plan(conn, from_: str, to: str) -> list[dict]:
     rows = conn.execute(
         "SELECT pl.*, r.name AS recipe FROM plan pl JOIN recipes r ON r.id=pl.recipe_id"
@@ -477,6 +594,9 @@ def get_plan(conn, from_: str, to: str) -> list[dict]:
             item["meal"] = r["meal"]
         if r["note"]:
             item["note"] = json.loads(r["note"]) if r["note"].startswith("{") else r["note"]
+        defrost = plan_defrost(conn, r["id"])
+        if defrost:
+            item["defrost"] = defrost
         out.append(item)
     return out
 

@@ -119,3 +119,16 @@ def test_recipes(c):
     assert len(rs) == 11
     b = next(r for r in rs if r["name"].startswith("Буррито"))
     assert b["cooked"] == ["2026-12-18"] and any(i["section"] == "sauce" for i in b["ingredients"])
+
+
+def test_freeze_endpoints(c):
+    r = c.post("/api/stock/freeze", json={"product": "Гречка «Житница»", "qty": 800}).json()
+    g = next(i for i in c.get("/api/stock").json() if i["name"].startswith("Гречка"))
+    assert g["frozen"] == "part" and g["frozen_qty"] == 800
+    assert c.post("/api/products/defrost", json={"product": "Гречка «Житница»", "mode": "none"}).json()["defrost"] == "none"
+    c.post(f"/api/events/{r['event_id']}/undo")
+    g = next(i for i in c.get("/api/stock").json() if i["name"].startswith("Гречка"))
+    assert "frozen" not in g
+    assert c.post("/api/stock/freeze", json={"product": "Гречка «Житница»", "frozen": False}).status_code == 400
+    plan = c.get("/api/plan").json()
+    assert all("steps" in p for p in plan)

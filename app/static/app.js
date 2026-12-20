@@ -9,6 +9,7 @@ const MONTHS_NOM = ["Январь", "Февраль", "Март", "Апрель"
 const WD = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
 const MEAL_ORDER = ["Завтрак", "", "Днём", "Обед", "Перекус", "Ужин", "Десерт"];
 const MEALS = ["", "Завтрак", "Обед", "Днём", "Перекус", "Ужин", "Десерт"];
+const DEFROST = { fridge: "накануне в холодильник", room: "за 1–2 ч при комнатной", none: "сразу из морозилки" };
 const NUTR = [["kcal", "Калории", "ккал"], ["p", "Белки", "г"], ["f", "Жиры", "г"], ["c", "Углеводы", "г"], ["fiber", "Клетчатка", "г"]];
 
 const pd = s => new Date(s + "T00:00:00");
@@ -127,19 +128,28 @@ function rowHtml(i) {
   let tags = "";
   if (i.spoils_soon) tags += `<span class="tag soon">${i.expires ? "до " + esc(fmt(i.expires)) : "скоро испортится"}</span>`;
   if (i.conf === "check") tags += `<span class="tag check">проверить</span>`;
+  if (i.frozen) tags += `<span class="tag frz" title="В морозилке">❄️${i.frozen === "part" ? " " + esc(num(i.frozen_qty)) + " " + esc(i.unit) : ""}</span>`;
   const n = esc(i.name);
   const ctl = i.presence
     ? `<span class="q">${+i.qty > 0 ? "есть" : "нет"}</span>`
     : `<button class="btn icon sm" data-act="minus" data-n="${n}" aria-label="Меньше">−</button>
        <span class="q">${esc(num(i.qty))} ${esc(i.unit)}</span>
        <button class="btn icon sm" data-act="plus" data-n="${n}" aria-label="Больше">＋</button>`;
+  const fz = i.frozen === "all";
   return `<div class="row"><div class="nm">${n}${tags}</div>
-    <div class="qty-ctl">${ctl}<button class="btn icon sm ghost" data-act="more" data-n="${n}" aria-label="Действия">⋯</button></div></div>`;
+    <div class="qty-ctl">${ctl}<button class="btn icon sm ghost frz-btn ${fz ? "on" : ""}" data-act="${fz ? "defrost" : "freeze"}" data-n="${n}"
+      aria-label="${fz ? "Разморозить" : "Заморозить"}" title="${fz ? "Разморозить" : "Заморозить"}">❄️</button><button class="btn icon sm ghost" data-act="more" data-n="${n}" aria-label="Действия">⋯</button></div></div>`;
 }
 
 async function stockAction(act, name) {
   const i = S.stock.find(x => x.name === name);
   if (!i) return;
+  if (act === "freeze" || act === "defrost") {
+    const r = await api("POST", "/stock/freeze", { product: name, frozen: act === "freeze" });
+    await loadHome();
+    toast(act === "freeze" ? `❄️ ${name}: в морозилке` : `${name}: разморожено`, () => undoEvent(r.event_id, loadHome));
+    return;
+  }
   if (act === "plus" || act === "minus") {
     const delta = (act === "plus" ? 1 : -1) * stepFor(i);
     const r = await api("POST", "/stock/adjust", { product: name, delta: Math.max(delta, -(+i.qty)) });
@@ -152,6 +162,11 @@ async function stockAction(act, name) {
     <div class="form">
       <label class="full">Сколько есть на самом деле (${esc(i.unit)})<input name="qty" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.qty))}"></label>
       <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="soon" ${i.spoils_soon ? "checked" : ""}> Скоро испортится</label>
+      ${i.presence ? "" : `<label>❄️ Из них в морозилке (${esc(i.unit)})<input name="frozen" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.frozen_qty || 0))}"></label>`}
+      <label${i.presence ? ` class="full"` : ""}>Как размораживать<select name="defrost">
+        <option value="">по умолчанию${i.defrost ? " (" + esc(DEFROST[i.defrost]) + ")" : ""}</option>
+        ${Object.entries(DEFROST).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join("")}</select></label>
+      ${i.presence ? `<label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="frozenall" ${i.frozen ? "checked" : ""}> ❄️ В морозилке</label>` : ""}
     </div>`, {
     extra: `<button class="btn" value="out">Закончилось</button><button class="btn" value="waste">Выбросили</button>`,
   });
@@ -164,6 +179,14 @@ async function stockAction(act, name) {
     if (soon !== !!i.spoils_soon) await api("POST", "/stock/spoils", { product: name, value: soon });
     const q = res.get("qty");
     if (q !== "" && (+q !== +i.qty || i.conf === "check")) r = await api("POST", "/stock/adjust", { product: name, qty: +q, reason: "поправлено вручную" });
+    if (res.get("defrost")) await api("POST", "/products/defrost", { product: name, mode: res.get("defrost") });
+    const total = q !== "" ? +q : +i.qty;
+    let want = i.presence ? (res.get("frozenall") === "on" ? total : 0) : Math.min(+(res.get("frozen") || 0), total);
+    const have = Math.min(+(i.frozen_qty || 0), total);
+    if (Math.abs(want - have) > 1e-9) {
+      r = await api("POST", "/stock/freeze", { product: name, qty: Math.abs(want - have), frozen: want > have });
+      r.qty = r.qty;
+    }
   }
   await loadHome();
   if (r) toast(`${name}: ${num(r.qty)} ${r.unit}`, () => undoEvent(r.event_id, loadHome));
@@ -194,7 +217,8 @@ async function loadPlan() {
 function renderPlan() {
   const t = today();
   const el = $("#plan");
-  const days = [...new Set([...S.plan.map(p => p.date), t])].sort()
+  const reminderDays = S.plan.filter(p => p.defrost?.some(x => x.mode === "fridge")).map(p => addDays(p.date, -1)).filter(d => d >= t);
+  const days = [...new Set([...S.plan.map(p => p.date), t, ...reminderDays])].sort()
     .filter(d => d >= t || S.plan.some(p => p.date === d));
   const upcoming = S.plan.filter(p => p.status === "planned" && p.date >= t).length;
   $("#c-plan").textContent = upcoming || "";
@@ -204,7 +228,12 @@ function renderPlan() {
       <span class="note">Зелёным — есть дома, оранжевым — купить.</span></div>
     <div class="days">${days.map(day => {
       const meals = S.plan.filter(p => p.date === day).sort((a, b) => MEAL_ORDER.indexOf(a.meal || "") - MEAL_ORDER.indexOf(b.meal || ""));
+      const tomorrow = S.plan.filter(p => p.date === addDays(day, 1) && p.status === "planned")
+        .flatMap(p => (p.defrost || []).filter(x => x.mode === "fridge").map(x => ({ ...x, dish: p.recipe })));
+      const remind = tomorrow.length ? `<div class="defrost">❄️ <b>На завтра: достать из морозилки</b> и переложить в холодильник —
+        ${tomorrow.map(x => esc(x.name) + (x.qty ? " " + esc(num(x.qty)) + " " + esc(x.unit) : "") + ` <span class="note">(к «${esc(x.dish)}»)</span>`).join(", ")}</div>` : "";
       return `<div class="card day ${day === t ? "today" : ""}"><div><span class="date">${esc(fmtDay(day))}</span><span class="wd">${day === t ? "сегодня" : ""}</span></div>
+        ${remind}
         ${meals.length ? meals.map(m => mealHtml(m, t)).join("") : `<div class="note" style="margin-top:8px">Пока ничего не запланировано</div>`}</div>`;
     }).join("")}</div>`;
   $("#plan-add", el).onclick = () => addToPlan();
@@ -231,8 +260,13 @@ function mealHtml(m, t) {
     ${ings.length ? `<details><summary class="note">Ингредиенты (${ings.length})</summary><ul>${ings.map(i =>
       `<li class="${i.buy ? "buy" : i.have ? "have" : ""}">${esc(i.name)}${i.qty ? " — " + esc(i.qty) + " " + esc(i.unit || "") : ""}${i.buy ? " 🛒" : ""}</li>`).join("")}</ul></details>` : ""}
     ${m.note ? `<div class="note">${esc(m.note)}</div>` : ""}
+    ${defrostHtml(m)}
+    ${m.steps?.length ? `<details><summary class="note">Как готовить</summary><ol class="steps">${m.defrost?.length ? `<li class="defrost-step"><b>Разморозка.</b> ${defrostText(m.defrost)}</li>` : ""}${m.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol></details>` : ""}
     <div class="acts" style="margin-top:8px">${acts}</div></div>`;
 }
+
+const defrostText = list => list.map(x => `${esc(x.name)}${x.qty ? " " + esc(num(x.qty)) + " " + esc(x.unit) : ""} — ${esc(x.how)}`).join("; ");
+const defrostHtml = m => m.defrost?.length ? `<div class="defrost">❄️ <b>Разморозить:</b> ${defrostText(m.defrost)}</div>` : "";
 
 async function planAction(act, id) {
   const m = S.plan.find(p => p.plan_id === id);

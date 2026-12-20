@@ -44,7 +44,8 @@ def _today() -> str:
 @mcp.tool()
 def get_stock(category: str | None = None) -> Any:
     """Текущие запасы. category — фильтр по категории (часть названия, напр. «Овощи»).
-    Поля: qty/unit, conf (exact|approx|check), presence (есть/нет, не считается), spoils_soon, expires."""
+    Поля: qty/unit, conf (exact|approx|check), presence (есть/нет, не считается), spoils_soon, expires;
+    frozen (all|part) и frozen_qty — сколько лежит в морозилке, defrost — как размораживать."""
     return _run(domain.get_stock, category)
 
 
@@ -71,6 +72,25 @@ def adjust_stock(product: str, qty: float | None = None, delta: float | None = N
 
 
 @mcp.tool()
+def freeze_product(name: str, qty: float | None = None, defrost_mode: str | None = None) -> Any:
+    """Положить продукт (или его часть qty в единице продукта) в морозилку. Без qty — замораживается всё.
+    defrost_mode (необязательно): fridge — размораживать накануне в холодильнике, room — за 1–2 ч при комнатной,
+    none — использовать сразу из морозилки. По умолчанию зависит от категории (мясо/рыба — fridge, выпечка — room,
+    овощи/ягоды/полуфабрикаты — none)."""
+    def fn(conn):
+        if defrost_mode:
+            domain.set_defrost_mode(conn, name, defrost_mode)
+        return domain.set_frozen(conn, name, qty, True, created_by="mcp")
+    return _run(fn)
+
+
+@mcp.tool()
+def defrost_product(name: str, qty: float | None = None) -> Any:
+    """Достать продукт (или его часть qty) из морозилки — он снова считается незамороженным."""
+    return _run(domain.set_frozen, name, qty, False, created_by="mcp")
+
+
+@mcp.tool()
 def list_recipes() -> Any:
     """Все рецепты: название, тип, время, порции, ккал на порцию."""
     return _run(domain.list_recipes)
@@ -94,7 +114,9 @@ def upsert_recipe(name: str, portions: float = 2, ingredients: list[dict] | None
 
 @mcp.tool()
 def get_plan(from_date: str, to_date: str) -> Any:
-    """План меню за период (включительно): дата, блюдо, порции, статус planned|cooked|skipped, заметки/флаги."""
+    """План меню за период (включительно): дата, блюдо, порции, статус planned|cooked|skipped, заметки/флаги.
+    defrost — что заранее достать из морозилки к этому блюду (продукт, сколько, как размораживать):
+    напоминай о нём накануне."""
     return _run(domain.get_plan, from_date, to_date)
 
 
@@ -106,7 +128,8 @@ def set_plan(date: str, recipe: str, servings: float | None = None, meal: str | 
 
 @mcp.tool()
 def mark_cooked(date: str, recipe: str, servings: float | None = None, split: dict | None = None) -> Any:
-    """Отметить, что блюдо приготовлено: списывает ингредиенты из запасов (не ниже 0, presence не трогает)
+    """Отметить, что блюдо приготовлено: списывает ингредиенты из запасов (не ниже 0, presence не трогает;
+    сначала незамороженную часть, потом из морозилки)
     и записывает КБЖУ в питание каждому человеку (по умолчанию порции делятся поровну;
     split = {"Денис": 1.5, "Второй": 0.5} — кто сколько порций съел). Что не удалось списать — в not_deducted,
     такие продукты помечаются check. Отмена (и списания, и записи питания) — undo_event(event_id)."""

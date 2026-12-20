@@ -1,11 +1,13 @@
 /* Стиль старого планера: тёплая бумага, терракотовый акцент, карточки. Светлая/тёмная тема по системе. */
 :root{
+  --ice:#2f6f9f; --ice-soft:#e3eef8;
   --bg:#f7f4ef; --card:#fff; --ink:#2b2622; --muted:#7d746b; --line:#e8e1d8;
   --accent:#c2643a; --accent-soft:#f6e6dc; --ok:#3f7a4b; --ok-soft:#e3efe5; --warn:#a8741a; --warn-soft:#f8eed8;
   --tap:44px;
 }
 @media (prefers-color-scheme: dark){
   :root{ --bg:#1c1a18; --card:#262321; --ink:#efe9e2; --muted:#a39a90; --line:#3a3532;
+    --ice:#8cc3ea; --ice-soft:#1f2d38;
     --accent:#e08559; --accent-soft:#3b2a21; --ok:#7dbb88; --ok-soft:#233326; --warn:#e2b257; --warn-soft:#3a3121; }
 }
 *{box-sizing:border-box}
@@ -118,3 +120,16 @@ nav .ic{margin-right:5px}
   main{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
   #toast{bottom:calc(70px + env(safe-area-inset-bottom))}
 }
+
+/* заморозка */
+.tag.frz{background:var(--ice-soft);color:var(--ice)}
+.frz-btn{opacity:.45;font-size:16px}
+.frz-btn.on{opacity:1;background:var(--ice-soft)}
+.defrost{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--ice-soft);color:var(--ink);font-size:13px;border-left:3px solid var(--ice)}
+.steps{margin:6px 0;padding-left:20px;font-size:14px}
+.steps li{margin-bottom:6px}
+.defrost-step{color:var(--ice)}
+.row{flex-wrap:wrap}
+.row .nm{flex:1 1 150px}
+.row .qty-ctl{margin-left:auto}
+@media (max-width:600px){ .qty-ctl .btn.icon.sm{min-width:38px;padding:2px} }
