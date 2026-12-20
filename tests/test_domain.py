@@ -153,3 +153,14 @@ def test_cook_by_date_creates_plan(kitchen):
     res = d.cook_by_date(kitchen, "2026-12-25", "карбонара")
     assert res["recipe"] == "Карбонара"
     assert d.get_plan(kitchen, "2026-12-25", "2026-12-25")[0]["status"] == "cooked"
+
+
+def test_upsert_recipe_reports_possible_duplicates(conn):
+    """«Сахар» в рецепте создавал дубль брендового «Сахар мелкий Diamant…» молча."""
+    d.create_product(conn, "Сахар мелкий Diamant Feinster Zucker", "пачка")
+    ings = [{"name": "Сахар", "qty": "щепотка"}, {"name": "Манго", "qty": 1, "unit": "шт"}]
+    r = d.upsert_recipe(conn, "Боул", 2, ings)
+    assert r["possible_duplicates"] == {"Сахар": ["Сахар мелкий Diamant Feinster Zucker"]}
+    d.merge_products(conn, "Сахар", "Сахар мелкий Diamant Feinster Zucker")
+    r = d.upsert_recipe(conn, "Боул", 2, ings)                 # после склейки имя — алиас
+    assert r["new_products"] == [] and "possible_duplicates" not in r

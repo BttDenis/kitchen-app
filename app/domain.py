@@ -783,6 +783,15 @@ def recipe_by_name(conn, name: str) -> sqlite3.Row:
     raise NotFound(f"Рецепт не найден: {name}")
 
 
+def similar_products(conn, product_id: int) -> list[str]:
+    """Возможные дубли: одно название — начало другого («Сахар» ~ «Сахар мелкий Diamant»).
+    Сами не склеиваем: «Масло» и «Масло для жарки» — разные продукты, решает человек."""
+    rows = conn.execute("SELECT id, name FROM products").fetchall()
+    key = next(norm_name(r["name"]) for r in rows if r["id"] == product_id)
+    return [r["name"] for r in rows if r["id"] != product_id and norm_name(r["name"])
+            and (norm_name(r["name"]).startswith(key + " ") or key.startswith(norm_name(r["name"]) + " "))]
+
+
 def upsert_recipe(conn, name: str, portions: float = 2, ingredients: list[dict] | None = None,
                   steps: list[str] | None = None, nutrition: dict | None = None,
                   type_: str | None = None, time: str | None = None) -> dict:
@@ -808,7 +817,7 @@ def upsert_recipe(conn, name: str, portions: float = 2, ingredients: list[dict] 
         rid = conn.execute(
             "INSERT INTO recipes(name, servings, kcal_portion, protein_portion, fat_portion, carbs_portion,"
             " fiber_portion, type, time, steps) VALUES (?,?,?,?,?,?,?,?,?,?)", vals).lastrowid
-    new_products = []
+    new_products, similar = [], {}
     for i, ing in enumerate(ingredients or []):
         iname = str(ing.get("name", "")).strip()
         if not iname:
@@ -816,6 +825,8 @@ def upsert_recipe(conn, name: str, portions: float = 2, ingredients: list[dict] 
         p, created = get_or_create_product(conn, iname, ing.get("unit"), ing.get("category"))
         if created:
             new_products.append(p["name"])
+            if sim := similar_products(conn, p["id"]):
+                similar[p["name"]] = sim
         raw = ing.get("qty")
         conn.execute(
             "INSERT INTO recipe_ingredients(recipe_id, product_id, position, section, name_raw, qty, qty_text, unit,"
@@ -823,7 +834,8 @@ def upsert_recipe(conn, name: str, portions: float = 2, ingredients: list[dict] 
             (rid, p["id"], i, ing.get("section") or "main", iname, parse_qty(raw),
              None if raw in (None, "") else str(raw), ing.get("unit") or None, int(bool(ing.get("optional")))),
         )
-    return {"recipe_id": rid, "name": name, "updated": bool(existing), "new_products": new_products}
+    return {"recipe_id": rid, "name": name, "updated": bool(existing), "new_products": new_products,
+            **({"possible_duplicates": similar} if similar else {})}
 
 
 def cooked_stats(conn) -> dict[int, tuple[int, str]]:

@@ -178,7 +178,9 @@ def upsert_recipe(name: str, portions: float = 2, ingredients: list[dict] | None
                   type: str | None = None, time: str | None = None) -> Any:
     """Создать или заменить рецепт. ingredients: [{"name", "qty", "unit", "section": "main|sauce|side",
     "optional": false}]; qty может быть текстом ("1–2", "по вкусу"). nutrition — на ОДНУ порцию:
-    {"kcal", "p", "f", "c", "fiber"}. type: Основное|Суп|Десерт|..."""
+    {"kcal", "p", "f", "c", "fiber"}. type: Основное|Суп|Десерт|...
+    possible_duplicates в ответе — новые продукты, похожие на уже существующие: если это то же самое,
+    склей через merge_products(новый, существующий); если нет — оставь."""
     return _run(domain.upsert_recipe, name, portions, ingredients, steps, nutrition, type, time)
 
 
