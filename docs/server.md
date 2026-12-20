@@ -40,3 +40,12 @@ DigitalOcean, Франкфурт. `ssh root@46.101.183.73` (по ключу). Ub
 | HTTPS | https://46-101-183-73.sslip.io (Let's Encrypt, basic auth) |
 | ufw | allow 22/tcp, 80/tcp, 443/tcp; остальное deny incoming |
 | Пакеты | caddy, sqlite3, python3-venv |
+
+## После установки (2026-12-20, 12:57)
+
+- `kitchen.service` ~31 MB RAM (лимит 200 MB), Caddy ~17 MB; available ~600 MB, swap 34 MB.
+- https://46-101-183-73.sslip.io/health → 401 без пароля, `{"status":"ok"}` с паролем; HTTP → 308 на HTTPS;
+  порт 8100 снаружи закрыт.
+- Таймеры картинга enabled/active, расписание не менялось.
+- Пробный бэкап прошёл: `/home/kitchen/backups/kitchen-*.db.gz`.
+- Исходный Caddyfile сохранён как `/etc/caddy/Caddyfile.dist`.
