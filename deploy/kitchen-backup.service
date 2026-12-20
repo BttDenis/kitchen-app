@@ -1,0 +1,12 @@
+[Unit]
+Description=Kitchen SQLite backup (waits for karting scans to finish)
+
+[Service]
+Type=oneshot
+User=kitchen
+Group=kitchen
+ExecStart=/home/kitchen/app/deploy/backup.sh
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=100M
+TimeoutStartSec=45min

@@ -1,0 +1,30 @@
+[Unit]
+Description=Kitchen app (FastAPI on 127.0.0.1:8100)
+After=network.target
+
+[Service]
+Type=simple
+User=kitchen
+Group=kitchen
+WorkingDirectory=/home/kitchen/app
+Environment=KITCHEN_DB=/home/kitchen/data/kitchen.db
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/kitchen/app/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1 --no-server-header --proxy-headers
+Restart=on-failure
+RestartSec=5
+
+# Ресурсы: сервер маленький (1 GB RAM), рядом работает картинг с Playwright.
+MemoryMax=200M
+MemoryHigh=160M
+CPUWeight=50
+Nice=5
+
+# Изоляция
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/kitchen/data /home/kitchen/backups
+
+[Install]
+WantedBy=multi-user.target

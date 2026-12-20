@@ -1,0 +1,27 @@
+# /etc/caddy/Caddyfile
+# Логин и bcrypt-хеш пароля берутся из /etc/caddy/kitchen.env (не в git),
+# который подключается к caddy.service через drop-in caddy-kitchen.conf.
+
+46-101-183-73.sslip.io {
+	encode gzip
+
+	basic_auth {
+		{$KITCHEN_AUTH_USER} {$KITCHEN_AUTH_HASH}
+	}
+
+	reverse_proxy 127.0.0.1:8100
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/kitchen.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}
