@@ -305,9 +305,10 @@ async function planAction(act, id) {
 
 async function cookDialog(m) {
   if (!S.people.length) S.people = await api("GET", "/people");
+  const deduct = (await api("GET", "/settings")).stock_deduction !== false;
   const per = S.people.length ? Math.round(m.servings / S.people.length * 10) / 10 : 0;
   const res = await dialog(`<h3>Приготовили «${esc(m.recipe)}»</h3>
-    <p class="note">Продукты спишутся из запасов, а КБЖУ запишется в питание. Всё можно отменить.</p>
+    <p class="note">${deduct ? "Продукты спишутся из запасов, а КБЖУ запишется в питание." : "КБЖУ запишется в питание. Списание продуктов сейчас выключено, запасы не изменятся."} Всё можно отменить.</p>
     <div class="form">${S.people.map(p => `<label>${esc(p.name)} съел(а), порций<input type="number" name="p${p.id}" step="0.5" min="0" inputmode="decimal" value="${per}"></label>`).join("")}
     <label class="full">Всего приготовили порций<input type="number" name="servings" step="0.5" min="0.5" inputmode="decimal" value="${esc(num(m.servings))}"></label></div>`, { ok: "Приготовили" });
   if (!res || typeof res === "string") return;
@@ -316,7 +317,7 @@ async function cookDialog(m) {
   const r = await api("POST", `/plan/${m.plan_id}/cook`, { split, servings: +res.get("servings") || null });
   await loadPlan();
   const nd = r.not_deducted?.length ? ` · не списано: ${r.not_deducted.length}` : "";
-  toast(`Приготовлено. Списано: ${r.deducted.length}${nd}`, () => undoEvent(r.event_id, loadPlan));
+  toast(r.stock_deduction ? `Приготовлено. Списано: ${r.deducted.length}${nd}` : "Приготовлено. Запасы не менялись", () => undoEvent(r.event_id, loadPlan));
 }
 
 async function addToPlan(recipe) {

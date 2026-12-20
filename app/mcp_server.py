@@ -27,7 +27,9 @@ INSTRUCTIONS = (
     "Хозтовары — не еда: только запасы и покупки. "
     "Рецепты составляй под технику из списка kitchen_equipment (get_settings, есть и в suggest_from_stock). "
     "times_cooked/last_cooked у рецептов — сколько раз и когда последний раз готовили. "
-    "Очередь (get_queue) — блюда в порядке, в котором их хотят готовить, без дат; это не план."
+    "Очередь (get_queue) — блюда в порядке, в котором их хотят готовить, без дат; это не план. "
+    "Если в get_settings stock_deduction=false, mark_cooked не списывает остатки (только статус и КБЖУ): списание "
+    "на паузе до фото-ревизии, не списывай продукты вручную. Включай set_stock_deduction только по просьбе хозяев."
 )
 
 mcp = MCPServer(name="kitchen", instructions=INSTRUCTIONS, version="0.2.0")
@@ -149,8 +151,15 @@ def merge_products(product: str, into: str) -> Any:
 
 @mcp.tool()
 def get_settings() -> Any:
-    """Настройки кухни. kitchen_equipment — техника, которая есть дома: рецепты составляй под неё."""
+    """Настройки кухни. stock_deduction — списываются ли остатки при готовке. kitchen_equipment — техника, которая есть дома: рецепты составляй под неё."""
     return _run(domain.get_settings)
+
+
+@mcp.tool()
+def set_stock_deduction(enabled: bool) -> Any:
+    """Включить или выключить списание остатков при mark_cooked и «Приготовили». Статус блюда и КБЖУ пишутся
+    всегда. Уже приготовленные блюда задним числом не списываются. Меняй только по просьбе хозяев."""
+    return _run(domain.set_stock_deduction, enabled)
 
 
 @mcp.tool()

@@ -562,7 +562,8 @@ def _recipe_needs(conn, recipe_id: int, factor: float) -> dict[int, dict]:
 def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | None = None,
                 split: dict | None = None) -> dict:
     """Отмечает план как приготовленный и списывает ингредиенты (count/weight; presence не списывается).
-    Остаток не уходит ниже 0; если не хватило или единицы не сравнимы — confidence='check'."""
+    Остаток не уходит ниже 0; если не хватило или единицы не сравнимы — confidence='check'.
+    Если списание выключено (settings.stock_deduction=false), остатки не трогаем: только статус и КБЖУ."""
     plan = conn.execute("SELECT * FROM plan WHERE id=?", (plan_id,)).fetchone()
     if not plan:
         raise NotFound(f"Нет плана {plan_id}")
@@ -570,7 +571,8 @@ def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | 
         raise ValueError("Уже отмечено как приготовленное")
     recipe = conn.execute("SELECT * FROM recipes WHERE id=?", (plan["recipe_id"],)).fetchone()
     factor = (plan["servings"] or recipe["servings"]) / (recipe["servings"] or 1)
-    needs = _recipe_needs(conn, recipe["id"], factor)
+    deduct = stock_deduction_enabled(conn)
+    needs = _recipe_needs(conn, recipe["id"], factor) if deduct else {}
     lines, deducted, skipped, to_check = [], [], [], set()
     for pid, n in needs.items():
         if n["mode"] == "presence":
@@ -597,7 +599,7 @@ def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | 
     conn.execute("UPDATE plan SET status='cooked' WHERE id=?", (plan_id,))
     intake = _auto_intake(conn, plan, recipe, eid, split)
     return {"event_id": eid, "recipe": recipe["name"], "deducted": deducted, "not_deducted": skipped,
-            "intake": intake}
+            "intake": intake, "stock_deduction": deduct}
 
 
 def _auto_intake(conn, plan, recipe, event_id: int, split: dict | None) -> list[dict]:
@@ -944,6 +946,18 @@ def queue_to_plan(conn, item_id: int, date_: str, servings: float | None = None,
 
 def get_settings(conn) -> dict:
     return {r["key"]: json.loads(r["value"]) for r in conn.execute("SELECT key, value FROM settings ORDER BY key")}
+
+
+def stock_deduction_enabled(conn) -> bool:
+    return get_settings(conn).get("stock_deduction", True) is not False
+
+
+def set_stock_deduction(conn, enabled: bool) -> dict:
+    """Включает или выключает списание остатков при «Приготовили»."""
+    conn.execute("INSERT INTO settings(key, value) VALUES ('stock_deduction', ?)"
+                 " ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')",
+                 (json.dumps(bool(enabled)),))
+    return {"stock_deduction": bool(enabled)}
 
 
 def set_kitchen_equipment(conn, items: list[str]) -> dict:

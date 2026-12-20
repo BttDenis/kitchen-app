@@ -269,6 +269,11 @@ def recipes():
     return call(fn)
 
 
+@router.get("/settings")
+def settings():
+    return call(domain.get_settings)
+
+
 # ---------------------------------------------------------------- очередь блюд
 
 class QueueAdd(BaseModel):
