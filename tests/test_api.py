@@ -33,7 +33,8 @@ def test_static_and_pwa(c):
 
 def test_stock_adjust_spoils_and_undo(c):
     items = c.get("/api/stock").json()
-    assert len(items) == 19
+    assert len([i for i in items if not i.get("missing")]) == 19
+    assert all(i["needed_for"] for i in items if i.get("missing"))
     r = c.post("/api/stock/adjust", json={"product": "Гречка «Житница»", "delta": -100}).json()
     assert r["qty"] == 1500
     c.post(f"/api/events/{r['event_id']}/undo")

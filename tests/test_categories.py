@@ -16,7 +16,7 @@ def test_import_leaves_nothing_in_other(conn):
     assert cat("Маскарпоне") == "Молочка" and cat("Яйца") == "Молочка"
     assert cat("Лимончелло") == "Напитки и жидкости"
     assert cat("Укроп замороженный") == "Заморозка и полуфабрикаты"
-    assert cat("Панко") == "Мука и выпечка" and cat("Савоярди") == "Сладкое"
+    assert cat("Панко") == "Азиатское" and cat("Савоярди") == "Сладкое"
     # песто-кубики из «Заморозки» сразу в морозилке
     pesto = next(i for i in d.get_stock(conn) if i["name"].startswith("Песто"))
     assert pesto["frozen"] == "all"
@@ -50,3 +50,43 @@ def test_zero_stock_hidden(conn):
     assert not any(i["name"] == "Молоко" for i in d.get_stock(conn))
     assert any(i["name"] == "Молоко" for i in d.get_stock(conn, include_empty=True))
     assert d.find_product(conn, "Молоко") is not None       # продукт не удалён
+
+
+def test_parts_map_to_whole_and_merge(conn):
+    assert d.whole_product_name("Сок лайма") == "Лайм"
+    assert d.whole_product_name("Лимон (цедра)") == "Лимон"
+    assert d.whole_product_name("сок половины лимона") == "Лимон"
+    assert d.whole_product_name("Лимонный сок") is None
+    d.add_purchase(conn, None, "2026-12-20", [{"name": "Лайм", "qty": 3, "unit": "шт"}])
+    assert d.find_product(conn, "Сок лайма")["name"] == "Лайм"
+    d.create_product(conn, "Яйцо", "шт")
+    d.add_purchase(conn, None, "2026-12-20", [{"name": "Яйцо", "qty": 4, "unit": "шт"},
+                                              {"name": "Яйца", "qty": 6, "unit": "шт"}])
+    d.merge_products(conn, "Яйцо", "Яйца")
+    assert {i["name"]: i for i in d.get_stock(conn)}["Яйца"]["qty"] == 10
+    assert d.find_product(conn, "Яйцо")["name"] == "Яйца"
+
+
+def test_bread_shelf_and_spoiling(conn):
+    d.add_purchase(conn, None, "2026-12-20", [{"name": "Хлеб ржаной", "qty": 1, "unit": "шт"},
+                                              {"name": "Тортильи пшеничные", "qty": 6, "unit": "шт"},
+                                              {"name": "Фольга", "qty": 1, "unit": "шт"}])
+    s = {i["name"]: i for i in d.get_stock(conn, today=d.date(2026, 12, 20))}
+    assert s["Хлеб ржаной"]["cat"] == "Хлеб" and s["Хлеб ржаной"]["spoils_on"] == "2026-12-23"
+    assert s["Тортильи пшеничные"]["spoils_on"] == "2026-12-27"
+    assert s["Фольга"]["cat"] == "Хозтовары" and s["Фольга"]["non_food"]
+    sp = d.get_spoiling(conn, 2, today=d.date(2026, 12, 21))
+    assert [x["name"] for x in sp] == ["Хлеб ржаной"]
+    d.set_shelf_days(conn, "Хлеб ржаной", 5)
+    assert {i["name"]: i for i in d.get_stock(conn)}["Хлеб ржаной"]["spoils_on"] == "2026-12-25"
+    sug = d.suggest_from_stock(conn, 7, today=d.date(2026, 12, 21))
+    assert "Фольга" not in str(sug)
+
+
+def test_missing_shown_only_for_plan(conn):
+    d.upsert_recipe(conn, "Сырники", 2, [{"name": "Творог", "qty": 400, "unit": "г"}])
+    d.create_product(conn, "Сметана", "г")
+    d.set_plan(conn, "2099-01-01", "Сырники")
+    s = {i["name"]: i for i in d.get_stock(conn)}
+    assert s["Творог"]["missing"] and s["Творог"]["needed_for"][0]["dish"] == "Сырники"
+    assert "Сметана" not in s

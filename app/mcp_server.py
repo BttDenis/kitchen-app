@@ -19,7 +19,12 @@ INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
     "Остатки считаются из событий (покупка, готовка, ревизия, корректировка, выброс); любое событие можно отменить "
     "через undo_event. confidence: exact — точно, approx — примерно, check — надо проверить глазами. "
-    "Продукты в режиме presence (специи, масла, соусы) не списываются при готовке. Даты — YYYY-MM-DD."
+    "Продукты в режиме presence (специи, масла, соусы) не списываются при готовке. Даты — YYYY-MM-DD. "
+    "Составляя меню, сначала вызови suggest_from_stock и строй блюда в первую очередь из того, что есть дома "
+    "(скоро испортится → заморожено → остальное); рецепты могут включать и продукты, которых нет — они уйдут в покупки. "
+    "Если дома есть хлеб — предлагай завтраки с хлебом (тосты, бутерброды, гренки, сэндвичи). "
+    "Ингредиент-часть продукта (сок/цедра лайма) — это сам продукт (Лайм); лимонный сок в бутылке — отдельный продукт. "
+    "Хозтовары — не еда: только запасы и покупки."
 )
 
 mcp = MCPServer(name="kitchen", instructions=INSTRUCTIONS, version="0.2.0")
@@ -43,7 +48,8 @@ def _today() -> str:
 
 @mcp.tool()
 def get_stock(category: str | None = None) -> Any:
-    """Текущие запасы (только то, что есть; закончившиеся не показываются).
+    """Текущие запасы. Закончившиеся не показываются, кроме нужных для плана (missing=true, needed_for).
+    spoils_soon/spoils_on — скоро испортится (у хлеба срок считается сам); non_food — хозтовары.
     category — фильтр по категории (часть названия, напр. «Молочка»).
     Поля: qty/unit, conf (exact|approx|check), presence (есть/нет, не считается), spoils_soon, expires;
     frozen (all|part) и frozen_qty — сколько лежит в морозилке, defrost — как размораживать."""
@@ -110,6 +116,32 @@ def set_product_category(product: str, category: str) -> Any:
     """Перенести продукт в другую категорию (название категории — как в list_categories).
     Перенос в «Заморозка и полуфабрикаты» сразу кладёт остаток в морозилку."""
     return _run(domain.set_product_category, product, category)
+
+
+@mcp.tool()
+def suggest_from_stock(days: int = 7) -> Any:
+    """Что есть дома для составления меню на days дней, по приоритету: use_first (скоро испортится),
+    frozen, other; basics — специи/масла/соусы. Вызывай перед тем, как предлагать меню."""
+    return _run(domain.suggest_from_stock, days)
+
+
+@mcp.tool()
+def get_spoiling(days: int = 2) -> Any:
+    """Что испортится в ближайшие days дней: хлеб по сроку после покупки и отмеченное «скоро испортится»."""
+    return _run(domain.get_spoiling, days)
+
+
+@mcp.tool()
+def set_shelf_days(product: str, days: int) -> Any:
+    """Срок годности продукта после покупки, в днях (для хлеба по умолчанию 3, тосты/тортильи 7)."""
+    return _run(domain.set_shelf_days, product, days)
+
+
+@mcp.tool()
+def merge_products(product: str, into: str) -> Any:
+    """Слить дубль product в продукт into (события, рецепты и покупки переходят; имя станет алиасом).
+    Если into нет — product просто переименуется."""
+    return _run(domain.merge_products, product, into)
 
 
 @mcp.tool()

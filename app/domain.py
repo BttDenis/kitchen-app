@@ -31,6 +31,8 @@ class NotFound(ValueError):
 
 def guess_track_mode(name: str, category: str | None, unit: str | None) -> str:
     n = norm_name(name)
+    if category == "Хозтовары":
+        return "count"
     if category in PRESENCE_CATEGORIES or any(w in n for w in PRESENCE_WORDS):
         return "presence"
     if canon_unit(unit)[0] == "шт":
@@ -67,6 +69,11 @@ def find_product(conn: sqlite3.Connection, name: str, prefix: bool = False) -> s
         for r in rows:
             if key in (norm_name(a) for a in json.loads(r["aliases"] or "[]")):
                 return r
+    whole = whole_product_name(name)
+    if whole and norm_name(whole) != norm_name(name):
+        r = find_product(conn, whole)
+        if r:
+            return r
     if prefix:
         key = norm_name(_strip_parens(name))
         if key in GENERIC_WORDS:
@@ -96,8 +103,24 @@ def add_alias(conn, product_id: int, alias: str) -> None:
 FREEZER_CATEGORY = "Заморозка и полуфабрикаты"
 
 # Правила категорий по названию (по порядку, первое совпадение). Ключ — начало слова или фраза.
+BREAD_CATEGORY = "Хлеб"
+HOUSEHOLD_CATEGORY = "Хозтовары"
+BREAD_LONG = ("тост", "тортиль", "лаваш", "пита", "wrap", "врап", "хлебц", "упаков", "нарезк", "бездрожж")
+
 CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
+    (HOUSEHOLD_CATEGORY, ("фольг", "пергамент", "бумага для выпеч", "бумажные полот", "губк", "пакет", "плёнк",
+                          "пленк", "средство для", "моющ", "салфет", "мешки для", "таблетки для посуд", "fairy",
+                          "туалетн", "перчатк")),
     (FREEZER_CATEGORY, ("заморож", "мороженое")),
+    ("Азиатское", ("мисо", "даши", "вакамэ", "вакаме", "нори", "рисовая бумага", "рисовой бумаг", "рис для суши",
+                   "гочуджан", "кочхуджан", "том-ям", "том ям", "терияки", "мирин", "саке", "панко", "васаби",
+                   "соевый соус", "устричный", "рыбный соус", "шрирач", "кимчи", "рамен", "удон", "соба",
+                   "лапша рисов", "рисовая лапш", "лапша удон", "фунчоз",
+                   "кунжутное масло", "рисовый уксус")),
+    ("Чай, кофе и какао", ("чай", "кофе", "какао", "цикори", "матча", "капучино")),
+    ("Снеки", ("чипс", "крекер", "батончик", "попкорн", "снек", "сухарики", "начос", "кукурузные палоч", "соломк")),
+    (BREAD_CATEGORY, ("хлеб", "тост", "булк", "булочк", "багет", "батон", "чиабат", "тортиль", "лаваш", "пита",
+                      "круассан", "бриошь", "бублик", "бейгл", "лепешк", "лепёшк", "фокачч", "wrap", "врап")),
     ("Консервы", ("консерв", "кокосовое молоко", "кукуруза", "шпроты", "тунец в", "оливки", "маслины")),
     ("Фрукты и ягоды", ("сок лайма", "сок лимона", "цедра")),
     ("Напитки и жидкости", ("вода", "сироп", "лимонад", "сок", "лимончелло", "вино", "ликер", "пиво", "ром ",
@@ -130,6 +153,25 @@ CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 
+# Части целого продукта: «Сок лайма», «Лайм (цедра)» → «Лайм». Лимонный сок в бутылке — отдельный продукт.
+WHOLE_STEMS = {"лайм": "Лайм", "лимон": "Лимон", "апельсин": "Апельсин", "грейпфрут": "Грейпфрут"}
+
+
+def whole_product_name(name: str) -> str | None:
+    n = norm_name(name)
+    if "лимонный сок" in n or "сок лимонный" in n:
+        return None
+    m = re.match(r"^(?:сок|цедра|долька|дольки|кожура)\s+(?:\S+\s+)?(лайм|лимон|апельсин|грейпфрут)", n) \
+        or re.match(r"^(лайм|лимон|апельсин|грейпфрут)\S*\s*\((?:цедра|сок)[^)]*\)", n) \
+        or re.match(r"^(лайм|лимон|апельсин|грейпфрут)\S*\s*[,(]?\s*(?:сок|цедра)\b", n)
+    return WHOLE_STEMS[m.group(1)] if m else None
+
+
+def guess_shelf_days(name: str) -> int:
+    n = norm_name(name)
+    return 7 if any(k in n for k in BREAD_LONG) else 3
+
+
 def guess_category(name: str) -> str | None:
     n = norm_name(name)
     for cat, kws in CATEGORY_RULES:
@@ -158,16 +200,22 @@ def get_or_create_product(conn, name: str, unit=None, category=None, prefix=True
         if norm_name(r["name"]) != norm_name(name):
             add_alias(conn, r["id"], name)
         return r, False
+    whole = whole_product_name(name)
+    if whole:                       # «сок лайма» → создаём «Лайм» (шт) и запоминаем алиас
+        pid = create_product(conn, whole, "шт", "Фрукты и ягоды")
+        add_alias(conn, pid, name)
+        return conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone(), True
     pid = create_product(conn, name, unit, category)
     return conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone(), True
 
 
 def list_categories(conn) -> list[dict]:
-    rows = conn.execute("SELECT c.name, c.icon, COUNT(s.product_id) AS n FROM categories c"
+    rows = conn.execute("SELECT c.name, c.icon, c.is_food, COUNT(s.product_id) AS n FROM categories c"
                         " LEFT JOIN products p ON p.category = c.name"
                         " LEFT JOIN stock s ON s.product_id = p.id AND s.qty > 0"
                         " GROUP BY c.name ORDER BY c.sort, c.name").fetchall()
-    return [{"name": r["name"], "icon": r["icon"], "in_stock": r["n"]} for r in rows]
+    return [{"name": r["name"], "icon": r["icon"], "in_stock": r["n"], **({} if r["is_food"] else {"non_food": True})}
+            for r in rows]
 
 
 def add_category(conn, name: str, icon: str | None = None, after: str | None = None) -> dict:
@@ -195,12 +243,65 @@ def set_product_category(conn, product: str, category: str) -> dict:
     return {"name": p["name"], "category": category}
 
 
-def recategorize(conn) -> dict:
-    """Разносит «Прочее» по категориям по правилам и замораживает остатки в категории «Заморозка»."""
+def merge_products(conn, src: str, dst: str) -> dict:
+    """Сливает продукт src в dst: события, рецепты, покупки переходят на dst, имя src — в алиасы.
+    Если dst нет — src просто переименовывается. История событий сохраняется (undo работает)."""
+    s = find_product(conn, src)
+    if not s:
+        raise NotFound(f"Продукт не найден: {src}")
+    d = find_product(conn, dst)
+    if d is None or norm_name(d["name"]) == norm_name(dst) and d["id"] == s["id"]:
+        if d is None:
+            conn.execute("UPDATE products SET name=? WHERE id=?", (dst.strip(), s["id"]))
+            add_alias(conn, s["id"], s["name"])
+            return {"renamed": s["name"], "to": dst.strip()}
+        return {"same": s["name"]}
+    if d["id"] == s["id"]:
+        return {"same": s["name"]}
+    for t in ("event_lines", "recipe_ingredients", "shopping_extra"):
+        conn.execute(f"UPDATE {t} SET product_id=? WHERE product_id=?", (d["id"], s["id"]))
+    aliases = set(json.loads(d["aliases"] or "[]")) | set(json.loads(s["aliases"] or "[]")) | {s["name"]}
+    conn.execute("UPDATE products SET aliases=? WHERE id=?",
+                 (json.dumps(sorted(aliases - {d["name"]}), ensure_ascii=False), d["id"]))
+    conn.execute("DELETE FROM stock WHERE product_id=?", (s["id"],))
+    conn.execute("DELETE FROM products WHERE id=?", (s["id"],))
+    recompute_stock(conn, d["id"])
+    return {"merged": s["name"], "into": d["name"]}
+
+
+DUPLICATES = [("Яйцо", "Яйца"), ("Помидор", "Помидоры")]
+
+
+def merge_parts_and_duplicates(conn) -> list[dict]:
+    """«Сок лайма» → «Лайм», «Лимон (цедра)» → «Лимон», единственное/множественное число."""
+    out = []
+    for r in conn.execute("SELECT name FROM products").fetchall():
+        whole = whole_product_name(r["name"])
+        if whole and norm_name(whole) != norm_name(r["name"]):
+            out.append(merge_products(conn, r["name"], whole))
+            w = find_product(conn, whole)
+            if w and w["category"] != "Фрукты и ягоды":
+                conn.execute("UPDATE products SET category='Фрукты и ягоды' WHERE id=?", (w["id"],))
+    for a, b in DUPLICATES:
+        if find_product(conn, a) and find_product(conn, b) and find_product(conn, a)["id"] != find_product(conn, b)["id"]:
+            out.append(merge_products(conn, a, b))
+    return out
+
+
+NEW_CATEGORIES = ("Хлеб", "Азиатское", "Чай, кофе и какао", "Снеки", "Хозтовары")
+
+
+def recategorize(conn, all_products: bool = False) -> dict:
+    """Разносит «Прочее» (или все продукты, если all_products и правило явно указывает новую категорию)
+    по категориям по правилам и замораживает остатки в категории «Заморозка»."""
+    merged = merge_parts_and_duplicates(conn)
     moved = {}
-    for r in conn.execute("SELECT * FROM products WHERE category=?", (DEFAULT_CATEGORY,)).fetchall():
+    q = "SELECT * FROM products" + ("" if all_products else " WHERE category=?")
+    for r in conn.execute(q, () if all_products else (DEFAULT_CATEGORY,)).fetchall():
         cat = guess_category(r["name"])
-        if cat:
+        if all_products and r["category"] != DEFAULT_CATEGORY and cat not in NEW_CATEGORIES:
+            continue
+        if cat and cat != r["category"]:
             has_stock = conn.execute("SELECT 1 FROM event_lines WHERE product_id=?", (r["id"],)).fetchone()
             mode = r["track_mode"] if has_stock else guess_track_mode(r["name"], cat, r["unit"])
             conn.execute("UPDATE products SET category=?, track_mode=? WHERE id=?", (cat, mode, r["id"]))
@@ -211,7 +312,7 @@ def recategorize(conn) -> dict:
             set_frozen(conn, r["name"], created_by="category")
             frozen.append(r["name"])
     left = [r[0] for r in conn.execute("SELECT name FROM products WHERE category=?", (DEFAULT_CATEGORY,))]
-    return {"moved": moved, "frozen_now": frozen, "left_in_other": left}
+    return {"merged": merged, "moved": moved, "frozen_now": frozen, "left_in_other": left}
 
 
 # ---------------------------------------------------------------- остатки и события
@@ -329,9 +430,32 @@ def recompute_stock(conn, product_id: int, confidence: str | None = None,
             (qty, p["unit"], confidence, None if spoils_soon is None else int(spoils_soon), expires, product_id),
         )
     conn.execute("UPDATE stock SET frozen_qty=? WHERE product_id=?", (fz, product_id))
+    if expires is None and qty > 0:
+        _bread_expiry(conn, product_id)
     if qty <= 0:
         # закончилось — срок годности больше не актуален
         conn.execute("UPDATE stock SET expires=NULL, spoils_soon=0 WHERE product_id=? AND qty<=0", (product_id,))
+
+
+def _bread_expiry(conn, product_id: int) -> None:
+    """Хлеб: срок = дата последнего прихода + shelf_days (по умолчанию 3 дня свежий, 7 — тосты/тортильи)."""
+    p = conn.execute("SELECT name, category, shelf_days FROM products WHERE id=?", (product_id,)).fetchone()
+    if not p or p["category"] != BREAD_CATEGORY:
+        return
+    r = conn.execute("SELECT MAX(e.date) FROM event_lines el JOIN events e ON e.id=el.event_id"
+                     " WHERE el.product_id=? AND el.delta>0 AND e.undone_at IS NULL"
+                     " AND COALESCE(e.source,'') NOT IN ('freeze','defrost')", (product_id,)).fetchone()
+    if not r or not r[0]:
+        return
+    exp = (date.fromisoformat(r[0][:10]) + timedelta(days=p["shelf_days"] or guess_shelf_days(p["name"]))).isoformat()
+    conn.execute("UPDATE stock SET expires=? WHERE product_id=?", (exp, product_id))
+
+
+def set_shelf_days(conn, product: str, days: int) -> dict:
+    p = product_by_name(conn, product)
+    conn.execute("UPDATE products SET shelf_days=? WHERE id=?", (int(days), p["id"]))
+    recompute_stock(conn, p["id"])
+    return {"name": p["name"], "shelf_days": int(days)}
 
 
 def create_event(conn, type_: str, date_: str, lines: list[tuple], source: str | None = None,
@@ -526,15 +650,23 @@ def _spoils(row, today: date) -> bool:
 def get_stock(conn, category: str | None = None, today: date | None = None, include_empty: bool = False) -> list[dict]:
     today = today or date.today()
     rows = conn.execute(
-        "SELECT p.name, p.category, p.track_mode, p.defrost, s.* FROM stock s JOIN products p ON p.id = s.product_id"
+        "SELECT p.name, p.category, p.track_mode, p.defrost, p.unit AS punit, p.id AS pid, p.shelf_days,"
+        " COALESCE(c.is_food, 1) AS is_food, s.qty, s.unit, s.confidence, s.spoils_soon, s.expires, s.frozen_qty"
+        " FROM products p LEFT JOIN stock s ON s.product_id = p.id LEFT JOIN categories c ON c.name = p.category"
         " ORDER BY p.category, p.name"
     ).fetchall()
+    needed = plan_needs_missing(conn, today)
     out = []
     for r in rows:
         if category and norm_name(category) not in norm_name(r["category"] or ""):
             continue
-        if not include_empty and r["qty"] <= 1e-9:
-            continue
+        if (r["qty"] or 0) <= 1e-9:
+            if r["pid"] in needed:      # нет дома, но нужно для запланированного блюда
+                out.append({"name": r["name"], "qty": "0", "unit": r["punit"], "cat": r["category"],
+                            "conf": r["confidence"] or "exact", "missing": True, "needed_for": needed[r["pid"]]})
+                continue
+            if not include_empty or r["qty"] is None:
+                continue
         item = {"name": r["name"], "qty": fmt_qty(r["qty"]), "unit": r["unit"], "cat": r["category"],
                 "conf": r["confidence"]}
         if r["track_mode"] == "presence":
@@ -544,12 +676,73 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
             item["frozen_qty"] = fmt_qty(fz)
             item["frozen"] = "all" if fz >= r["qty"] - 1e-9 else "part"
             item["defrost"] = defrost_mode(r)
-        if _spoils(r, today) and item.get("frozen") != "all":
+        if r["category"] == BREAD_CATEGORY:
+            item["shelf_days"] = r["shelf_days"] or guess_shelf_days(r["name"])
+        if not r["is_food"]:
+            item["non_food"] = True
+        elif _spoils(r, today) and item.get("frozen") != "all":
             item["spoils_soon"] = True
-        if r["expires"]:
-            item["expires"] = r["expires"]
+        if r["expires"] and r["is_food"]:
+            item["expires"] = item["spoils_on"] = r["expires"]
         out.append(item)
     return out
+
+
+def plan_needs_missing(conn, today: date | None = None) -> dict[int, list[dict]]:
+    """Продукты с нулевым остатком, нужные для запланированных (сегодня и дальше) блюд: {pid: [{dish, date}]}."""
+    today = today or date.today()
+    out: dict[int, list[dict]] = {}
+    stock = {r[0]: r[1] for r in conn.execute("SELECT product_id, qty FROM stock")}
+    for pl in conn.execute("SELECT pl.*, r.name AS rname, r.servings AS rservings FROM plan pl"
+                           " JOIN recipes r ON r.id=pl.recipe_id WHERE pl.status='planned' AND pl.date>=?"
+                           " ORDER BY pl.date", (today.isoformat(),)).fetchall():
+        factor = (pl["servings"] or pl["rservings"]) / (pl["rservings"] or 1)
+        for pid in _recipe_needs(conn, pl["recipe_id"], factor):
+            if (stock.get(pid) or 0) <= 1e-9:
+                lst = out.setdefault(pid, [])
+                if not any(x["dish"] == pl["rname"] and x["date"] == pl["date"] for x in lst):
+                    lst.append({"dish": pl["rname"], "date": pl["date"]})
+    return out
+
+
+def get_spoiling(conn, days: int = 2, today: date | None = None) -> list[dict]:
+    """Что скоро испортится: отмеченное вручную + сроки (хлеб и т. п.) в пределах days дней."""
+    today = today or date.today()
+    lim = (today + timedelta(days=days)).isoformat()
+    out = []
+    for i in get_stock(conn, today=today):
+        if i.get("missing") or i.get("non_food") or i.get("frozen") == "all":
+            continue
+        if i.get("spoils_on") and i["spoils_on"] <= lim or (i.get("spoils_soon") and not i.get("spoils_on")):
+            out.append({k: i[k] for k in ("name", "qty", "unit", "cat") } | ({"spoils_on": i["spoils_on"]} if i.get("spoils_on") else {}))
+    return sorted(out, key=lambda x: x.get("spoils_on", "0000"))
+
+
+def suggest_from_stock(conn, days: int = 7, today: date | None = None) -> dict:
+    """Что есть дома для составления меню, по приоритету: скоро испортится → заморожено → остальное.
+    Специи/масла/соусы (presence) и не-еда — отдельной короткой строкой."""
+    today = today or date.today()
+    spoil = {i["name"] for i in get_spoiling(conn, max(days // 3, 2), today)}
+    first, frozen, rest, basics = [], [], [], []
+    for i in get_stock(conn, today=today):
+        if i.get("missing") or i.get("non_food"):
+            continue
+        if i.get("presence"):
+            basics.append(i["name"])
+            continue
+        e = {"name": i["name"], "qty": i["qty"], "unit": i["unit"], "cat": i["cat"]}
+        if i.get("spoils_on"):
+            e["spoils_on"] = i["spoils_on"]
+        if i["name"] in spoil:
+            first.append(e)
+        elif i.get("frozen"):
+            e["frozen"] = i["frozen"]
+            frozen.append(e)
+        else:
+            rest.append(e)
+    return {"use_first": first, "frozen": frozen, "other": rest, "basics": basics,
+            "hint": "Составляя меню, сначала используй use_first, потом frozen и other; недостающее — в покупки."
+                    " Если дома есть хлеб — предложи завтраки с хлебом."}
 
 
 def search_products(conn, q: str, limit: int = 20) -> list[dict]:

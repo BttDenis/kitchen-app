@@ -44,6 +44,21 @@ class ProductCategory(BaseModel):
     category: str
 
 
+class Shelf(BaseModel):
+    product: str
+    days: int
+
+
+@router.post("/products/shelf")
+def product_shelf(sh: Shelf):
+    return call(domain.set_shelf_days, sh.product, sh.days)
+
+
+@router.get("/suggest")
+def suggest(days: int = 7):
+    return call(domain.suggest_from_stock, days)
+
+
 @router.post("/products/category")
 def product_category(pc: ProductCategory):
     return call(domain.set_product_category, pc.product, pc.category)

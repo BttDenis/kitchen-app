@@ -25,8 +25,10 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
   шаг «Разморозка» перед рецептом. Готовка списывает сначала незамороженное, потом из морозилки.
 - **Категории** — в таблице `categories` (название, иконка, порядок); добавить — MCP `add_category` или
   `POST /api/categories`. Новые продукты получают категорию по правилам `CATEGORY_RULES` в `domain.py`;
-  «Прочее» разносится `scripts/recategorize.py`. Всё, что попадает в «Заморозка и полуфабрикаты», сразу
-  считается замороженным. Закончившиеся продукты (0) скрыты в «Дома» (переключатель «Показать закончившиеся»).
+  «Прочее» разносится `scripts/recategorize.py` (`--all` — ещё и в новые категории + слияние частей/дублей:
+  «Сок лайма» → «Лайм», «Яйцо» → «Яйца»). Всё, что попадает в «Заморозка и полуфабрикаты», сразу
+  считается замороженным. В «Дома» продукты с нулём видны только если нужны для запланированного блюда.
+  Хлеб получает срок «годен до» = покупка + shelf_days (3 дня, тосты/тортильи 7). Хозтовары — не еда.
 - PWA: manifest + service worker (кэширует только статику, `/api` никогда). Тема — по системе.
   На телефоне вкладки внизу.
 
@@ -49,7 +51,7 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
   путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
 - `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
-- Инструменты (21, включая freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+- Инструменты (25, включая suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
   upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
   add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
 - `mark_cooked` также записывает КБЖУ каждому человеку (поровну или `split`); `undo_event` убирает и это.

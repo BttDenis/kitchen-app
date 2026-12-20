@@ -13,4 +13,4 @@ from app import db, domain  # noqa: E402
 if __name__ == "__main__":
     db.migrate()
     with db.transaction() as conn:
-        print(json.dumps(domain.recategorize(conn), ensure_ascii=False, indent=1))
+        print(json.dumps(domain.recategorize(conn, all_products='--all' in sys.argv), ensure_ascii=False, indent=1))
