@@ -54,7 +54,7 @@ def test_initialize_and_tools(client, url, hdr):
     names = {t["name"] for t in r.json()["result"]["tools"]}
     assert {"get_stock", "add_purchase", "mark_cooked", "undo_event", "get_shopping_list",
             "get_nutrition", "recent_events"} <= names
-    assert len(names) == 25
+    assert len(names) == 27
 
 
 def test_tool_call_roundtrip(client):

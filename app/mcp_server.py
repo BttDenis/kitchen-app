@@ -24,7 +24,9 @@ INSTRUCTIONS = (
     "(скоро испортится → заморожено → остальное); рецепты могут включать и продукты, которых нет — они уйдут в покупки. "
     "Если дома есть хлеб — предлагай завтраки с хлебом (тосты, бутерброды, гренки, сэндвичи). "
     "Ингредиент-часть продукта (сок/цедра лайма) — это сам продукт (Лайм); лимонный сок в бутылке — отдельный продукт. "
-    "Хозтовары — не еда: только запасы и покупки."
+    "Хозтовары — не еда: только запасы и покупки. "
+    "Рецепты составляй под технику из списка kitchen_equipment (get_settings, есть и в suggest_from_stock). "
+    "times_cooked/last_cooked у рецептов — сколько раз и когда последний раз готовили."
 )
 
 mcp = MCPServer(name="kitchen", instructions=INSTRUCTIONS, version="0.2.0")
@@ -145,8 +147,21 @@ def merge_products(product: str, into: str) -> Any:
 
 
 @mcp.tool()
+def get_settings() -> Any:
+    """Настройки кухни. kitchen_equipment — техника, которая есть дома: рецепты составляй под неё."""
+    return _run(domain.get_settings)
+
+
+@mcp.tool()
+def set_kitchen_equipment(items: list[str]) -> Any:
+    """Заменить список кухонной техники целиком (сначала возьми текущий из get_settings)."""
+    return _run(domain.set_kitchen_equipment, items)
+
+
+@mcp.tool()
 def list_recipes() -> Any:
-    """Все рецепты: название, тип, время, порции, ккал на порцию."""
+    """Все рецепты: название, тип, время, порции, ккал на порцию, times_cooked и last_cooked (сколько раз
+    и когда последний раз готовили)."""
     return _run(domain.list_recipes)
 
 

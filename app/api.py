@@ -264,11 +264,7 @@ def recipes():
     def fn(conn):
         out = []
         for r in domain.list_recipes(conn):
-            full = domain.get_recipe(conn, r["name"])
-            full["cooked"] = [x[0] for x in conn.execute(
-                "SELECT pl.date FROM plan pl JOIN recipes rr ON rr.id=pl.recipe_id"
-                " WHERE rr.name=? AND pl.status='cooked' ORDER BY pl.date", (r["name"],))]
-            out.append(full)
+            out.append(domain.get_recipe(conn, r["name"]))
         return out
     return call(fn)
 

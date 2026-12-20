@@ -7,6 +7,9 @@ set -euo pipefail
 HOST=${KITCHEN_HOST:-root@46.101.183.73}
 cd "$(dirname "$0")/.."
 
+echo "==> wait until karting is idle"
+ssh "$HOST" 'bash -s' < deploy/wait-karting.sh
+
 echo "==> upload code"
 tar --exclude='__pycache__' --exclude='data' --exclude='.git' -czf - app migrations deploy scripts seed requirements.txt \
   | ssh "$HOST" 'set -e

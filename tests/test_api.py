@@ -119,7 +119,7 @@ def test_recipes(c):
     rs = c.get("/api/recipes").json()
     assert len(rs) == 11
     b = next(r for r in rs if r["name"].startswith("Буррито"))
-    assert b["cooked"] == ["2026-12-18"] and any(i["section"] == "sauce" for i in b["ingredients"])
+    assert (b["times_cooked"], b["last_cooked"]) == (1, "2026-12-18") and any(i["section"] == "sauce" for i in b["ingredients"])
 
 
 def test_freeze_endpoints(c):

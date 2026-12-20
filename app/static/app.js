@@ -339,6 +339,8 @@ async function loadBook() {
   renderBook();
 }
 
+const timesWord = n => n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? "раза" : "раз";
+
 function renderBook() {
   const el = $("#book");
   const q = S.bookQ.trim().toLowerCase();
@@ -349,10 +351,13 @@ function renderBook() {
   el.innerHTML = `<div class="toolbar"><input type="search" id="bq" placeholder="Найти блюдо или ингредиент…" value="${esc(S.bookQ)}" aria-label="Поиск блюда"></div>
     ${list.length ? `<div class="grid">${list.map(r => {
       const main = r.ingredients.filter(i => i.section === "main"), n = r.per_portion || {};
-      const meta = [r.type, r.time && "⏱ " + r.time, r.portions && "🍽 " + r.portions + " порц.",
-        r.cooked?.length && `готовили ${r.cooked.length} раз, последний — ${fmt(r.cooked[r.cooked.length - 1])}`].filter(Boolean);
+      const meta = [r.type, r.time && "⏱ " + r.time, r.portions && "🍽 " + r.portions + " порц."].filter(Boolean);
+      const cooked = r.times_cooked
+        ? `<span class="tag ok" style="margin-left:0">✓ Приготовлено: ${r.times_cooked} ${timesWord(r.times_cooked)}</span> последний раз ${esc(fmt(r.last_cooked))}`
+        : "Ещё не готовили";
       return `<div class="card recipe"><h3>${esc(r.name)}</h3>
         <div class="note">${meta.map(esc).join(" · ")}</div>
+        <div class="note" style="margin-top:4px">${cooked}</div>
         ${n.kcal != null ? `<div class="note" style="margin-top:4px">На порцию: ${num(n.kcal)} ккал · Б ${num(n.p)} · Ж ${num(n.f)} · У ${num(n.c)}${n.fiber != null ? " · клетчатка " + num(n.fiber) + " г" : ""}</div>` : ""}
         <details><summary>Ингредиенты</summary>${ing(main)}${Object.entries(SECT).map(([k, t]) => {
           const a = r.ingredients.filter(i => i.section === k); return a.length ? `<div class="mt">${t}</div>${ing(a)}` : ""; }).join("")}</details>

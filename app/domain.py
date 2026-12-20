@@ -746,6 +746,7 @@ def suggest_from_stock(conn, days: int = 7, today: date | None = None) -> dict:
         else:
             rest.append(e)
     return {"use_first": first, "frozen": frozen, "other": rest, "basics": basics,
+            "kitchen_equipment": get_settings(conn).get("kitchen_equipment", []),
             "hint": "Составляя меню, сначала используй use_first, потом frozen и other; недостающее — в покупки."
                     " Если дома есть хлеб — предложи завтраки с хлебом."}
 
@@ -825,8 +826,16 @@ def upsert_recipe(conn, name: str, portions: float = 2, ingredients: list[dict] 
     return {"recipe_id": rid, "name": name, "updated": bool(existing), "new_products": new_products}
 
 
+def cooked_stats(conn) -> dict[int, tuple[int, str]]:
+    """{recipe_id: (сколько раз готовили, дата последнего)}. Считаем по плану со статусом cooked: отмена
+    готовки возвращает planned, а у блюд, приготовленных до стартовых остатков, события списания нет."""
+    return {r["recipe_id"]: (r["n"], r["last"]) for r in conn.execute(
+        "SELECT recipe_id, COUNT(*) AS n, MAX(date) AS last FROM plan WHERE status='cooked' GROUP BY recipe_id")}
+
+
 def get_recipe(conn, name: str) -> dict:
     r = recipe_by_name(conn, name)
+    times, last = cooked_stats(conn).get(r["id"], (0, None))
     ings = conn.execute(
         "SELECT ri.*, p.name AS pname FROM recipe_ingredients ri JOIN products p ON p.id=ri.product_id"
         " WHERE recipe_id=? ORDER BY position", (r["id"],)).fetchall()
@@ -841,13 +850,33 @@ def get_recipe(conn, name: str) -> dict:
             for i in ings
         ],
         "steps": json.loads(r["steps"] or "[]"),
+        "times_cooked": times, "last_cooked": last,
     }
 
 
 def list_recipes(conn) -> list[dict]:
+    stats = cooked_stats(conn)
     return [{"name": r["name"], "type": r["type"], "time": r["time"], "portions": fmt_qty(r["servings"]),
-             "kcal": r["kcal_portion"]}
+             "kcal": r["kcal_portion"], "times_cooked": stats.get(r["id"], (0, None))[0],
+             "last_cooked": stats.get(r["id"], (0, None))[1]}
             for r in conn.execute("SELECT * FROM recipes ORDER BY type, name")]
+
+
+# ---------------------------------------------------------------- настройки
+
+def get_settings(conn) -> dict:
+    return {r["key"]: json.loads(r["value"]) for r in conn.execute("SELECT key, value FROM settings ORDER BY key")}
+
+
+def set_kitchen_equipment(conn, items: list[str]) -> dict:
+    """Заменяет весь список кухонной техники."""
+    clean = list(dict.fromkeys(x.strip() for x in items if x and x.strip()))
+    if not clean:
+        raise ValueError("Список техники пуст")
+    conn.execute("INSERT INTO settings(key, value) VALUES ('kitchen_equipment', ?)"
+                 " ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')",
+                 (json.dumps(clean, ensure_ascii=False),))
+    return {"kitchen_equipment": clean}
 
 
 # ---------------------------------------------------------------- план
