@@ -99,6 +99,13 @@ def freeze_product(name: str, qty: float | None = None, defrost_mode: str | None
 
 
 @mcp.tool()
+def set_defrost(name: str, mode: str, days: int | None = None, buy_frozen: bool | None = None) -> Any:
+    """Как размораживать продукт: mode — fridge | room | none; days — за сколько дней до блюда переложить в
+    холодильник (1–4, по умолчанию 1; крупная птица — 2); buy_frozen=true — покупки сразу считаются замороженными."""
+    return _run(domain.set_defrost_mode, name, mode, days, buy_frozen)
+
+
+@mcp.tool()
 def defrost_product(name: str, qty: float | None = None) -> Any:
     """Достать продукт (или его часть qty) из морозилки — он снова считается незамороженным."""
     return _run(domain.set_frozen, name, qty, False, created_by="mcp")
@@ -196,7 +203,7 @@ def upsert_recipe(name: str, portions: float = 2, ingredients: list[dict] | None
 @mcp.tool()
 def get_plan(from_date: str, to_date: str) -> Any:
     """План меню за период (включительно): дата, блюдо, порции, статус planned|cooked|skipped, заметки/флаги.
-    defrost — что заранее достать из морозилки к этому блюду (продукт, сколько, как размораживать):
+    defrost — что заранее достать из морозилки к этому блюду (продукт, сколько, как размораживать; take_out — в какой день достать):
     напоминай о нём накануне."""
     return _run(domain.get_plan, from_date, to_date)
 

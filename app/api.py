@@ -114,11 +114,12 @@ def stock_freeze(f: Freeze):
 class DefrostMode(BaseModel):
     product: str
     mode: str | None = None       # fridge | room | none | None (по категории)
+    days: int | None = None
 
 
 @router.post("/products/defrost")
 def product_defrost(d: DefrostMode):
-    return call(domain.set_defrost_mode, d.product, d.mode)
+    return call(domain.set_defrost_mode, d.product, d.mode, d.days)
 
 
 class NewProduct(BaseModel):

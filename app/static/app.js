@@ -170,7 +170,7 @@ async function stockAction(act, name) {
       ${i.cat === "Хлеб" ? `<label class="full">Сколько дней хранится после покупки<input name="shelf" type="number" min="1" max="60" inputmode="numeric" value="${esc(i.shelf_days || "")}"></label>` : ""}
       <label class="full">Категория<select name="category">${S.cats.map(c => `<option ${c[0] === i.cat ? "selected" : ""}>${esc(c[0])}</option>`).join("")}</select></label>
       <label${i.presence ? ` class="full"` : ""}>Как размораживать<select name="defrost">
-        <option value="">по умолчанию${i.defrost ? " (" + esc(DEFROST[i.defrost]) + ")" : ""}</option>
+        <option value="">по умолчанию${i.defrost ? " (" + esc(i.defrost_days ? `в холодильник за ${i.defrost_days} дня` : DEFROST[i.defrost]) + ")" : ""}</option>
         ${Object.entries(DEFROST).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join("")}</select></label>
       ${i.presence ? `<label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="frozenall" ${i.frozen ? "checked" : ""}> ❄️ В морозилке</label>` : ""}
     </div>`, {
@@ -186,7 +186,7 @@ async function stockAction(act, name) {
     const q = res.get("qty");
     if (q !== "" && (+q !== +i.qty || i.conf === "check")) r = await api("POST", "/stock/adjust", { product: name, qty: +q, reason: "поправлено вручную" });
     if (res.get("shelf") && +res.get("shelf") !== +i.shelf_days) await api("POST", "/products/shelf", { product: name, days: +res.get("shelf") });
-    if (res.get("defrost")) await api("POST", "/products/defrost", { product: name, mode: res.get("defrost") });
+    if (res.get("defrost")) await api("POST", "/products/defrost", { product: name, mode: res.get("defrost"), days: 1 });
     if (res.get("category") && res.get("category") !== i.cat) await api("POST", "/products/category", { product: name, category: res.get("category") });
     const total = q !== "" ? +q : +i.qty;
     let want = i.presence ? (res.get("frozenall") === "on" ? total : 0) : Math.min(+(res.get("frozen") || 0), total);
@@ -225,7 +225,10 @@ async function loadPlan() {
 function renderPlan() {
   const t = today();
   const el = $("#plan");
-  const reminderDays = S.plan.filter(p => p.defrost?.some(x => x.mode === "fridge")).map(p => addDays(p.date, -1)).filter(d => d >= t);
+  // день, когда достать из морозилки; если он уже прошёл, а блюдо впереди — напоминаем сегодня
+  const reminders = S.plan.filter(p => p.status === "planned" && p.date > t).flatMap(p => (p.defrost || [])
+    .filter(x => x.mode === "fridge").map(x => ({ ...x, dish: p.recipe, date: p.date, day: x.take_out < t ? t : x.take_out })));
+  const reminderDays = reminders.map(x => x.day);
   const days = [...new Set([...S.plan.map(p => p.date), t, ...reminderDays])].sort()
     .filter(d => d >= t || S.plan.some(p => p.date === d));
   const upcoming = S.plan.filter(p => p.status === "planned" && p.date >= t).length;
@@ -236,10 +239,9 @@ function renderPlan() {
       <span class="note">Зелёным — есть дома, оранжевым — купить.</span></div>
     <div class="days">${days.map(day => {
       const meals = S.plan.filter(p => p.date === day).sort((a, b) => MEAL_ORDER.indexOf(a.meal || "") - MEAL_ORDER.indexOf(b.meal || ""));
-      const tomorrow = S.plan.filter(p => p.date === addDays(day, 1) && p.status === "planned")
-        .flatMap(p => (p.defrost || []).filter(x => x.mode === "fridge").map(x => ({ ...x, dish: p.recipe })));
-      const remind = tomorrow.length ? `<div class="defrost">❄️ <b>На завтра: достать из морозилки</b> и переложить в холодильник —
-        ${tomorrow.map(x => esc(x.name) + (x.qty ? " " + esc(num(x.qty)) + " " + esc(x.unit) : "") + ` <span class="note">(к «${esc(x.dish)}»)</span>`).join(", ")}</div>` : "";
+      const due = reminders.filter(x => x.day === day);
+      const remind = [...new Set(due.map(x => x.date))].sort().map(date => `<div class="defrost">❄️ <b>${date === addDays(day, 1) ? "На завтра" : date === addDays(day, 2) ? "На послезавтра" : "На " + esc(fmt(date))}: достать из морозилки</b> и переложить в холодильник —
+        ${due.filter(x => x.date === date).map(x => esc(x.name) + (x.qty ? " " + esc(num(x.qty)) + " " + esc(x.unit) : "") + ` <span class="note">(к «${esc(x.dish)}»)</span>`).join(", ")}</div>`).join("");
       return `<div class="card day ${day === t ? "today" : ""}"><div><span class="date">${esc(fmtDay(day))}</span><span class="wd">${day === t ? "сегодня" : ""}</span></div>
         ${remind}
         ${meals.length ? meals.map(m => mealHtml(m, t)).join("") : `<div class="note" style="margin-top:8px">Пока ничего не запланировано</div>`}</div>`;

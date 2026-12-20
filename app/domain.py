@@ -396,13 +396,27 @@ def set_frozen(conn, product: str, qty: float | None = None, frozen: bool = True
             "frozen_qty": fmt_qty(frozen_qty(conn, p["id"])), "unit": p["unit"]}
 
 
-def set_defrost_mode(conn, product: str, mode: str | None) -> dict:
+def defrost_how(mode: str, days: int = 1) -> str:
+    if mode == "fridge" and days > 1:
+        return f"размораживать в холодильнике {days - 1},5–{days} дня, достать за {days} дня"
+    return DEFROST_TEXT[mode]
+
+
+def set_defrost_mode(conn, product: str, mode: str | None, days: int | None = None,
+                     buy_frozen: bool | None = None) -> dict:
+    """days — за сколько дней переложить в холодильник (1–4); buy_frozen — новые покупки сразу в морозилке.
+    Не переданные days и buy_frozen не меняются."""
     if mode not in (None, "", "fridge", "room", "none"):
         raise ValueError("mode: fridge | room | none")
+    if days is not None and not 1 <= days <= 4:
+        raise ValueError("days: от 1 до 4")
     p = product_by_name(conn, product)
-    conn.execute("UPDATE products SET defrost=? WHERE id=?", (mode or None, p["id"]))
+    conn.execute("UPDATE products SET defrost=?, defrost_days=COALESCE(?, defrost_days),"
+                 " buy_frozen=COALESCE(?, buy_frozen) WHERE id=?",
+                 (mode or None, days, None if buy_frozen is None else int(buy_frozen), p["id"]))
     p = conn.execute("SELECT * FROM products WHERE id=?", (p["id"],)).fetchone()
-    return {"name": p["name"], "defrost": defrost_mode(p), "custom": bool(p["defrost"])}
+    return {"name": p["name"], "defrost": defrost_mode(p), "custom": bool(p["defrost"]),
+            "defrost_days": p["defrost_days"] or 1, "buy_frozen": bool(p["buy_frozen"])}
 
 
 def recompute_stock(conn, product_id: int, confidence: str | None = None,
@@ -465,8 +479,8 @@ def create_event(conn, type_: str, date_: str, lines: list[tuple], source: str |
         (type_, date_, source, created_by, note, plan_id),
     )
     eid = cur.lastrowid
-    freezer = {r[0] for r in conn.execute("SELECT id FROM products WHERE category=?", (FREEZER_CATEGORY,))}
-    # приход в категорию «Заморозка» сразу считается замороженным
+    freezer = {r[0] for r in conn.execute("SELECT id FROM products WHERE category=? OR buy_frozen=1", (FREEZER_CATEGORY,))}
+    # приход в категорию «Заморозка» и продуктов, которые покупают замороженными, сразу в морозилке
     conn.executemany(
         "INSERT INTO event_lines(event_id, product_id, delta, unit, frozen) VALUES (?,?,?,?,?)",
         [(eid, l[0], l[1], l[2], int(l[3]) if len(l) > 3 else int(l[1] > 0 and l[0] in freezer)) for l in lines],
@@ -657,7 +671,7 @@ def _spoils(row, today: date) -> bool:
 def get_stock(conn, category: str | None = None, today: date | None = None, include_empty: bool = False) -> list[dict]:
     today = today or date.today()
     rows = conn.execute(
-        "SELECT p.name, p.category, p.track_mode, p.defrost, p.unit AS punit, p.id AS pid, p.shelf_days,"
+        "SELECT p.name, p.category, p.track_mode, p.defrost, p.unit AS punit, p.id AS pid, p.shelf_days, p.defrost_days,"
         " COALESCE(c.is_food, 1) AS is_food, s.qty, s.unit, s.confidence, s.spoils_soon, s.expires, s.frozen_qty"
         " FROM products p LEFT JOIN stock s ON s.product_id = p.id LEFT JOIN categories c ON c.name = p.category"
         " ORDER BY p.category, p.name"
@@ -683,6 +697,8 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
             item["frozen_qty"] = fmt_qty(fz)
             item["frozen"] = "all" if fz >= r["qty"] - 1e-9 else "part"
             item["defrost"] = defrost_mode(r)
+            if item["defrost"] == "fridge" and (r["defrost_days"] or 1) > 1:
+                item["defrost_days"] = r["defrost_days"]
         if r["category"] == BREAD_CATEGORY:
             item["shelf_days"] = r["shelf_days"] or guess_shelf_days(r["name"])
         if not r["is_food"]:
@@ -998,7 +1014,9 @@ def plan_defrost(conn, plan_id: int) -> list[dict]:
             if fresh > 0:
                 continue
             amount = None
-        out.append({"name": p["name"], "mode": mode, "how": DEFROST_TEXT[mode],
+        days = (p["defrost_days"] or 1) if mode == "fridge" else 0
+        out.append({"name": p["name"], "mode": mode, "how": defrost_how(mode, days),
+                    "take_out": (date.fromisoformat(pl["date"]) - timedelta(days=days)).isoformat(),
                     **({"qty": fmt_qty(amount), "unit": p["unit"]} if amount else {})})
     return out
 

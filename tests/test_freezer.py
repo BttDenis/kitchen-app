@@ -64,6 +64,7 @@ def test_plan_defrost_only_when_fresh_not_enough(k):
     assert d.plan_defrost(k, plan_id) == []
     d.set_frozen(k, "Куриное филе", 300)               # незамороженных 300 < 500
     df = d.plan_defrost(k, plan_id)
+    assert df[0].pop("take_out") == (d.date.fromisoformat(day) - d.timedelta(days=1)).isoformat()
     assert df == [{"name": "Куриное филе", "mode": "fridge", "how": d.DEFROST_TEXT["fridge"], "qty": 200, "unit": "г"}]
     d.set_frozen(k, "Ягоды")                            # ягоды можно сразу — без шага разморозки
     assert [x["name"] for x in d.plan_defrost(k, plan_id)] == ["Куриное филе"]
@@ -92,3 +93,24 @@ def test_frozen_all_hides_spoils(k):
     assert stock_item(k, "Хлеб")["spoils_soon"] is True
     d.set_frozen(k, "Хлеб")
     assert "spoils_soon" not in stock_item(k, "Хлеб")
+
+
+def test_defrost_days_and_buy_frozen(conn):
+    """Утку целиком покупают замороженной и достают за 2 дня, остальное — накануне."""
+    d.create_product(conn, "Утка целая", "шт", "Птица")
+    r = d.set_defrost_mode(conn, "Утка целая", "fridge", 2, True)
+    assert (r["defrost_days"], r["buy_frozen"]) == (2, True)
+    d.add_purchase(conn, "kaufland", "2026-12-20", [{"name": "Утка целая", "qty": 1, "unit": "шт"},
+                                                    {"name": "Лосось", "qty": 300, "unit": "г"}])
+    s = {i["name"]: i for i in d.get_stock(conn)}
+    assert s["Утка целая"]["frozen"] == "all" and s["Утка целая"]["defrost_days"] == 2
+    assert "frozen" not in s["Лосось"]
+    d.set_frozen(conn, "Лосось")
+    d.upsert_recipe(conn, "Ужин", 4, [{"name": "Утка целая", "qty": 1, "unit": "шт"}, {"name": "Лосось", "qty": 300, "unit": "г"}])
+    df = {x["name"]: x for x in d.plan_defrost(conn, d.set_plan(conn, "2027-01-01", "Ужин")["plan_id"])}
+    assert df["Утка целая"]["take_out"] == "2026-12-30" and "1,5–2 дня" in df["Утка целая"]["how"]
+    assert df["Лосось"]["take_out"] == "2026-12-31" and "накануне" in df["Лосось"]["how"]
+    d.set_defrost_mode(conn, "Утка целая", "fridge")                    # без days срок не сбрасывается
+    assert d.find_product(conn, "Утка целая")["defrost_days"] == 2
+    with pytest.raises(ValueError):
+        d.set_defrost_mode(conn, "Утка целая", "fridge", 9)
