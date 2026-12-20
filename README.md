@@ -51,9 +51,10 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
   путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
 - `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
-- Инструменты (27, включая get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+- Инструменты (32, включая get_queue, add_to_queue, remove_from_queue, move_in_queue, queue_to_plan, get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
   upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
   add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
+- «Очередь» (таблица `recipe_queue`, блок в «Меню») — блюда по порядку без дат, с планом не связана.
 - Кухонная техника — `settings.kitchen_equipment`; у рецептов есть `times_cooked` / `last_cooked`.
 - `mark_cooked` также записывает КБЖУ каждому человеку (поровну или `split`); `undo_event` убирает и это.
 - Сменить токен: записать новый в `/etc/kitchen/kitchen.env`, `systemctl restart kitchen`, обновить коннекторы.

@@ -269,6 +269,53 @@ def recipes():
     return call(fn)
 
 
+# ---------------------------------------------------------------- очередь блюд
+
+class QueueAdd(BaseModel):
+    recipe_id: int
+    position: int | None = None
+
+
+class QueueMove(BaseModel):
+    position: int
+
+
+class QueuePlan(BaseModel):
+    date: str
+    servings: float | None = None
+    meal: str | None = None
+
+
+@router.get("/queue")
+def queue():
+    return call(domain.get_queue)
+
+
+@router.post("/queue")
+def queue_add(q: QueueAdd):
+    return call(domain.add_to_queue, q.recipe_id, q.position)
+
+
+@router.delete("/queue")
+def queue_clear():
+    return call(domain.clear_queue)
+
+
+@router.delete("/queue/{item_id}")
+def queue_remove(item_id: int):
+    return call(domain.remove_from_queue, item_id)
+
+
+@router.post("/queue/{item_id}/move")
+def queue_move(item_id: int, q: QueueMove):
+    return call(domain.move_in_queue, item_id, q.position)
+
+
+@router.post("/queue/{item_id}/plan")
+def queue_plan(item_id: int, q: QueuePlan):
+    return call(domain.queue_to_plan, item_id, q.date, q.servings, q.meal or None)
+
+
 # ---------------------------------------------------------------- покупки
 
 @router.get("/shopping")

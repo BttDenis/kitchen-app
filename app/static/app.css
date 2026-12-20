@@ -134,3 +134,9 @@ nav .ic{margin-right:5px}
 .row .qty-ctl{margin-left:auto}
 @media (max-width:600px){ .qty-ctl .btn.icon.sm{min-width:38px;padding:2px} }
 .row.gone .nm{color:var(--muted)}
+.queue{margin-bottom:12px}
+.queue ol{list-style:none;margin:0 0 8px;padding:0}
+.queue li{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-top:1px solid var(--line)}
+.queue li .nm{flex:1 1 200px;min-width:0}
+.queue li .acts{margin-left:auto}
+.btn:disabled{opacity:.45;cursor:default}

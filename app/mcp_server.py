@@ -26,7 +26,8 @@ INSTRUCTIONS = (
     "Ингредиент-часть продукта (сок/цедра лайма) — это сам продукт (Лайм); лимонный сок в бутылке — отдельный продукт. "
     "Хозтовары — не еда: только запасы и покупки. "
     "Рецепты составляй под технику из списка kitchen_equipment (get_settings, есть и в suggest_from_stock). "
-    "times_cooked/last_cooked у рецептов — сколько раз и когда последний раз готовили."
+    "times_cooked/last_cooked у рецептов — сколько раз и когда последний раз готовили. "
+    "Очередь (get_queue) — блюда в порядке, в котором их хотят готовить, без дат; это не план."
 )
 
 mcp = MCPServer(name="kitchen", instructions=INSTRUCTIONS, version="0.2.0")
@@ -160,7 +161,7 @@ def set_kitchen_equipment(items: list[str]) -> Any:
 
 @mcp.tool()
 def list_recipes() -> Any:
-    """Все рецепты: название, тип, время, порции, ккал на порцию, times_cooked и last_cooked (сколько раз
+    """Все рецепты: id, название, тип, время, порции, ккал на порцию, times_cooked и last_cooked (сколько раз
     и когда последний раз готовили)."""
     return _run(domain.list_recipes)
 
@@ -193,6 +194,36 @@ def get_plan(from_date: str, to_date: str) -> Any:
 def set_plan(date: str, recipe: str, servings: float | None = None, meal: str | None = None) -> Any:
     """Поставить блюдо в план на дату (или поменять порции, если уже стоит). servings по умолчанию — порции рецепта."""
     return _run(domain.set_plan, date, recipe, servings, meal)
+
+
+@mcp.tool()
+def get_queue() -> Any:
+    """Очередь блюд по порядку, без дат: item_id, position, recipe_id, recipe."""
+    return _run(domain.get_queue)
+
+
+@mcp.tool()
+def add_to_queue(recipe_id: int, position: int | None = None) -> Any:
+    """Добавить рецепт (id из list_recipes) в конец очереди или на место position (с 1)."""
+    return _run(domain.add_to_queue, recipe_id, position)
+
+
+@mcp.tool()
+def remove_from_queue(item_id: int) -> Any:
+    """Убрать позицию из очереди (item_id из get_queue). Рецепт и план не меняются."""
+    return _run(domain.remove_from_queue, item_id)
+
+
+@mcp.tool()
+def move_in_queue(item_id: int, position: int) -> Any:
+    """Переставить позицию очереди на место position (с 1)."""
+    return _run(domain.move_in_queue, item_id, position)
+
+
+@mcp.tool()
+def queue_to_plan(item_id: int, date: str, servings: float | None = None, meal: str | None = None) -> Any:
+    """Поставить блюдо из очереди в план на дату (YYYY-MM-DD); из очереди оно уходит."""
+    return _run(domain.queue_to_plan, item_id, date, servings, meal)
 
 
 @mcp.tool()

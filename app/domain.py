@@ -840,7 +840,7 @@ def get_recipe(conn, name: str) -> dict:
         "SELECT ri.*, p.name AS pname FROM recipe_ingredients ri JOIN products p ON p.id=ri.product_id"
         " WHERE recipe_id=? ORDER BY position", (r["id"],)).fetchall()
     return {
-        "name": r["name"], "type": r["type"], "time": r["time"], "portions": fmt_qty(r["servings"]),
+        "id": r["id"], "name": r["name"], "type": r["type"], "time": r["time"], "portions": fmt_qty(r["servings"]),
         "per_portion": {"kcal": r["kcal_portion"], "p": r["protein_portion"], "f": r["fat_portion"],
                         "c": r["carbs_portion"], "fiber": r["fiber_portion"]},
         "ingredients": [
@@ -856,10 +856,76 @@ def get_recipe(conn, name: str) -> dict:
 
 def list_recipes(conn) -> list[dict]:
     stats = cooked_stats(conn)
-    return [{"name": r["name"], "type": r["type"], "time": r["time"], "portions": fmt_qty(r["servings"]),
+    return [{"id": r["id"], "name": r["name"], "type": r["type"], "time": r["time"], "portions": fmt_qty(r["servings"]),
              "kcal": r["kcal_portion"], "times_cooked": stats.get(r["id"], (0, None))[0],
              "last_cooked": stats.get(r["id"], (0, None))[1]}
             for r in conn.execute("SELECT * FROM recipes ORDER BY type, name")]
+
+
+# ---------------------------------------------------------------- очередь блюд (порядок без дат)
+
+def get_queue(conn) -> list[dict]:
+    rows = conn.execute("SELECT q.id, q.recipe_id, r.name, r.type, r.time, r.kcal_portion FROM recipe_queue q"
+                        " JOIN recipes r ON r.id=q.recipe_id ORDER BY q.position, q.id").fetchall()
+    return [{"item_id": r["id"], "position": n, "recipe_id": r["recipe_id"], "recipe": r["name"],
+             "type": r["type"], "time": r["time"], "kcal": r["kcal_portion"]} for n, r in enumerate(rows, 1)]
+
+
+def _queue_order(conn, ids: list[int]) -> None:
+    conn.executemany("UPDATE recipe_queue SET position=? WHERE id=?", [(n, i) for n, i in enumerate(ids, 1)])
+
+
+def _queue_ids(conn, item_id: int | None = None) -> list[int]:
+    ids = [r[0] for r in conn.execute("SELECT id FROM recipe_queue ORDER BY position, id")]
+    if item_id is not None and item_id not in ids:
+        raise NotFound(f"В очереди нет позиции {item_id}")
+    return ids
+
+
+def add_to_queue(conn, recipe_id: int, position: int | None = None) -> list[dict]:
+    """Добавляет рецепт в конец очереди или на место position (с 1)."""
+    r = conn.execute("SELECT name FROM recipes WHERE id=?", (recipe_id,)).fetchone()
+    if not r:
+        raise NotFound(f"Нет рецепта с id {recipe_id}")
+    if conn.execute("SELECT 1 FROM recipe_queue WHERE recipe_id=?", (recipe_id,)).fetchone():
+        raise ValueError(f"«{r['name']}» уже в очереди")
+    ids = _queue_ids(conn)
+    new = conn.execute("INSERT INTO recipe_queue(recipe_id, position) VALUES (?, 0)", (recipe_id,)).lastrowid
+    ids.insert(len(ids) if position is None else max(position - 1, 0), new)
+    _queue_order(conn, ids)
+    return get_queue(conn)
+
+
+def remove_from_queue(conn, item_id: int) -> list[dict]:
+    ids = _queue_ids(conn, item_id)
+    conn.execute("DELETE FROM recipe_queue WHERE id=?", (item_id,))
+    _queue_order(conn, [i for i in ids if i != item_id])
+    return get_queue(conn)
+
+
+def move_in_queue(conn, item_id: int, position: int) -> list[dict]:
+    ids = [i for i in _queue_ids(conn, item_id) if i != item_id]
+    ids.insert(max(position - 1, 0), item_id)
+    _queue_order(conn, ids)
+    return get_queue(conn)
+
+
+def clear_queue(conn) -> dict:
+    return {"removed": conn.execute("DELETE FROM recipe_queue").rowcount}
+
+
+def queue_to_plan(conn, item_id: int, date_: str, servings: float | None = None, meal: str | None = None) -> dict:
+    """Ставит блюдо из очереди в план на дату и убирает его из очереди."""
+    _queue_ids(conn, item_id)
+    try:
+        date_ = date.fromisoformat(date_).isoformat()
+    except (TypeError, ValueError):
+        raise ValueError("Дата нужна в формате YYYY-MM-DD") from None
+    r = conn.execute("SELECT r.name FROM recipe_queue q JOIN recipes r ON r.id=q.recipe_id WHERE q.id=?",
+                     (item_id,)).fetchone()
+    res = set_plan(conn, date_, r["name"], servings, meal)
+    remove_from_queue(conn, item_id)
+    return res
 
 
 # ---------------------------------------------------------------- настройки

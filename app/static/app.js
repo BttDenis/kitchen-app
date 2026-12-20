@@ -335,8 +335,50 @@ async function addToPlan(recipe) {
 
 /* ================= МЕНЮ ================= */
 async function loadBook() {
-  S.recipes = await api("GET", "/recipes");
+  [S.recipes, S.queue] = await Promise.all([api("GET", "/recipes"), api("GET", "/queue")]);
   renderBook();
+}
+
+function queueHtml() {
+  const q = S.queue;
+  return `<div class="card queue"><h3>🗒 Очередь <small>${q.length || ""}</small></h3>
+    ${q.length ? `<ol>${q.map((x, n) => `<li><div class="nm">${n + 1}. ${esc(x.recipe)}</div><div class="acts">
+        <button class="btn icon sm" data-q="up" data-id="${x.item_id}" ${n ? "" : "disabled"} aria-label="Выше: ${esc(x.recipe)}">↑</button>
+        <button class="btn icon sm" data-q="down" data-id="${x.item_id}" ${n < q.length - 1 ? "" : "disabled"} aria-label="Ниже: ${esc(x.recipe)}">↓</button>
+        <button class="btn sm" data-q="plan" data-id="${x.item_id}">📅 В план</button>
+        <button class="btn icon sm ghost" data-q="del" data-id="${x.item_id}" aria-label="Убрать из очереди: ${esc(x.recipe)}">✕</button></div></li>`).join("")}</ol>
+      <button class="btn sm ghost" data-q="clear">Очистить всё</button>`
+    : `<div class="note">Блюда по порядку, без дат. Добавь кнопкой «＋ В очередь» у рецепта.</div>`}</div>`;
+}
+
+async function queueAction(act, id) {
+  const n = S.queue.findIndex(x => x.item_id === id), x = S.queue[n];
+  if (act === "clear") {
+    const res = await dialog(`<h3>Очистить очередь?</h3><p class="note">Из очереди уйдут все блюда: ${S.queue.length}. Рецепты и план останутся.</p>`, { ok: "Очистить" });
+    if (!(res instanceof FormData)) return;
+    await api("DELETE", "/queue");
+    toast("Очередь очищена");
+  } else if (act === "up" || act === "down") {
+    await api("POST", `/queue/${id}/move`, { position: n + 1 + (act === "up" ? -1 : 1) });
+  } else if (act === "del") {
+    await api("DELETE", `/queue/${id}`);
+    toast(`Убрано из очереди: ${x.recipe}`, async () => {
+      await api("POST", "/queue", { recipe_id: x.recipe_id, position: n + 1 }); await loadBook(); });
+  } else if (act === "plan") {
+    const res = await dialog(`<h3>${esc(x.recipe)}</h3><div class="form">
+      <label class="full">На какую дату<input type="date" name="date" required value="${today()}"></label></div>`, { ok: "В план" });
+    if (!(res instanceof FormData)) return;
+    await api("POST", `/queue/${id}/plan`, { date: res.get("date") });
+    toast("Добавлено в план на " + fmtDay(res.get("date")));
+  }
+  await loadBook();
+}
+
+async function addToQueue(id) {
+  const r = S.recipes.find(x => x.id === id);
+  await api("POST", "/queue", { recipe_id: id });
+  await loadBook();
+  toast(`В очереди: ${r.name}`);
 }
 
 const timesWord = n => n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? "раза" : "раз";
@@ -349,6 +391,7 @@ function renderBook() {
   const ing = arr => `<ul>${arr.map(i => `<li>${esc(i.name)}${i.qty ? " — " + esc(i.qty) + " " + esc(i.unit || "") : ""}</li>`).join("")}</ul>`;
   const SECT = { sauce: "Соус и маринад", side: "К подаче" };
   el.innerHTML = `<div class="toolbar"><input type="search" id="bq" placeholder="Найти блюдо или ингредиент…" value="${esc(S.bookQ)}" aria-label="Поиск блюда"></div>
+    ${queueHtml()}
     ${list.length ? `<div class="grid">${list.map(r => {
       const main = r.ingredients.filter(i => i.section === "main"), n = r.per_portion || {};
       const meta = [r.type, r.time && "⏱ " + r.time, r.portions && "🍽 " + r.portions + " порц."].filter(Boolean);
@@ -362,11 +405,14 @@ function renderBook() {
         <details><summary>Ингредиенты</summary>${ing(main)}${Object.entries(SECT).map(([k, t]) => {
           const a = r.ingredients.filter(i => i.section === k); return a.length ? `<div class="mt">${t}</div>${ing(a)}` : ""; }).join("")}</details>
         ${r.steps?.length ? `<details><summary>Как готовить</summary><ol>${r.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol></details>` : ""}
-        <div class="acts" style="margin-top:10px"><button class="btn sm" data-plan="${esc(r.name)}">📅 В план</button></div></div>`;
+        <div class="acts" style="margin-top:10px"><button class="btn sm" data-plan="${esc(r.name)}">📅 В план</button>
+          ${S.queue.some(x => x.recipe_id === r.id) ? `<button class="btn sm" disabled>✓ В очереди</button>` : `<button class="btn sm" data-enq="${r.id}">＋ В очередь</button>`}</div></div>`;
     }).join("")}</div>` : `<div class="empty">Ничего не нашлось</div>`}`;
   const bq = $("#bq", el);
   bq.oninput = () => { S.bookQ = bq.value; renderBook(); const n = $("#bq"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   $$("[data-plan]", el).forEach(b => b.onclick = () => addToPlan(b.dataset.plan));
+  $$("[data-enq]", el).forEach(b => b.onclick = () => addToQueue(+b.dataset.enq));
+  $$("[data-q]", el).forEach(b => b.onclick = () => queueAction(b.dataset.q, +b.dataset.id));
 }
 
 /* ================= ПОКУПКИ ================= */
