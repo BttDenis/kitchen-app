@@ -11,7 +11,8 @@ Environment=KITCHEN_DB=/home/kitchen/data/kitchen.db
 Environment=PYTHONUNBUFFERED=1
 # KITCHEN_MCP_TOKEN — секрет MCP, только на сервере (chmod 600)
 EnvironmentFile=/etc/kitchen/kitchen.env
-ExecStart=/home/kitchen/app/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1 --no-server-header --proxy-headers --no-access-log
+ExecStart=/home/kitchen/app/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1 --no-server-header --proxy-headers --no-access-log --timeout-graceful-shutdown 5
+TimeoutStopSec=10
 Restart=on-failure
 RestartSec=5
 
