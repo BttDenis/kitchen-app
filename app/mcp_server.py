@@ -43,7 +43,8 @@ def _today() -> str:
 
 @mcp.tool()
 def get_stock(category: str | None = None) -> Any:
-    """Текущие запасы. category — фильтр по категории (часть названия, напр. «Овощи»).
+    """Текущие запасы (только то, что есть; закончившиеся не показываются).
+    category — фильтр по категории (часть названия, напр. «Молочка»).
     Поля: qty/unit, conf (exact|approx|check), presence (есть/нет, не считается), spoils_soon, expires;
     frozen (all|part) и frozen_qty — сколько лежит в морозилке, defrost — как размораживать."""
     return _run(domain.get_stock, category)
@@ -57,8 +58,10 @@ def search_products(q: str) -> Any:
 
 @mcp.tool()
 def add_purchase(store: str, date: str, lines: list[dict]) -> Any:
-    """Записать покупку. lines: [{"name": "Яйца", "qty": 10, "unit": "шт"}, ...]; qty может быть "150–200".
-    Неизвестные продукты создаются автоматически с confidence=check. store: rewe|netto|kaufland|..."""
+    """Записать покупку. lines: [{"name": "Яйца", "qty": 10, "unit": "шт", "category"?: "Молочка"}, ...];
+    qty может быть "150–200". Неизвестные продукты создаются автоматически с confidence=check, категория
+    угадывается по названию (или берётся из line.category). Покупки в «Заморозка и полуфабрикаты» сразу
+    считаются замороженными. store: rewe|netto|kaufland|..."""
     return _run(domain.add_purchase, store, date or _today(), lines, created_by="mcp")
 
 
@@ -88,6 +91,25 @@ def freeze_product(name: str, qty: float | None = None, defrost_mode: str | None
 def defrost_product(name: str, qty: float | None = None) -> Any:
     """Достать продукт (или его часть qty) из морозилки — он снова считается незамороженным."""
     return _run(domain.set_frozen, name, qty, False, created_by="mcp")
+
+
+@mcp.tool()
+def list_categories() -> Any:
+    """Категории продуктов по порядку: название, иконка, сколько продуктов в наличии."""
+    return _run(domain.list_categories)
+
+
+@mcp.tool()
+def add_category(name: str, icon: str | None = None, after: str | None = None) -> Any:
+    """Добавить категорию продуктов. icon — эмодзи; after — после какой категории показывать."""
+    return _run(domain.add_category, name, icon, after)
+
+
+@mcp.tool()
+def set_product_category(product: str, category: str) -> Any:
+    """Перенести продукт в другую категорию (название категории — как в list_categories).
+    Перенос в «Заморозка и полуфабрикаты» сразу кладёт остаток в морозилку."""
+    return _run(domain.set_product_category, product, category)
 
 
 @mcp.tool()

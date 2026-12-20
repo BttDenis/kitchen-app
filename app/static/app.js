@@ -21,7 +21,7 @@ const fmtDay = s => WD[pd(s).getDay()] + ", " + fmt(s);
 const num = v => v == null || v === "" ? "" : isNaN(+v) ? String(v) : (Number.isInteger(+v) ? String(+v) : String(Math.round(+v * 10) / 10));
 
 const S = { cats: [], icons: {}, stock: [], plan: [], recipes: [], shop: null, people: [], person: null,
-  nutrDate: today(), homeCat: "Все", homeQ: "", bookQ: "", shopDays: 7 };
+  nutrDate: today(), homeCat: "Все", showEmpty: false, homeQ: "", bookQ: "", shopDays: 7 };
 
 /* ---------------- сеть, тосты, диалоги ---------------- */
 async function api(method, path, body) {
@@ -84,7 +84,7 @@ window.addEventListener("hashchange", () => openTab(location.hash.slice(1)));
 
 /* ================= ДОМА ================= */
 async function loadHome() {
-  const [cats, stock] = await Promise.all([S.cats.length ? S.cats : api("GET", "/categories"), api("GET", "/stock")]);
+  const [cats, stock] = await Promise.all([api("GET", "/categories"), api("GET", "/stock" + (S.showEmpty ? "?include_empty=true" : ""))]);
   S.cats = cats; S.icons = Object.fromEntries(cats); S.stock = stock.items ?? stock;
   renderHome();
 }
@@ -105,11 +105,12 @@ function renderHome() {
   items.forEach(i => (groups[catOf(i)] ||= []).push(i));
   const checkN = S.stock.filter(i => i.conf === "check").length;
   const soonN = S.stock.filter(i => i.spoils_soon).length;
-  $("#c-home").textContent = S.stock.length || "";
+  $("#c-home").textContent = S.stock.filter(i => +i.qty > 0).length || "";
   el.innerHTML = `
     <div class="toolbar">
       <input type="search" id="hq" placeholder="Найти продукт…" value="${esc(S.homeQ)}" aria-label="Поиск продукта">
       <button class="btn pri" id="add-prod">＋ Продукт</button>
+      <label class="note" style="display:flex;gap:8px;align-items:center;cursor:pointer;min-height:36px"><input type="checkbox" id="show-empty" ${S.showEmpty ? "checked" : ""}> Показать закончившиеся</label>
       <div class="chips">${chips.map(c => `<button class="chip ${c === S.homeCat ? "on" : ""}" data-c="${esc(c)}">${S.icons[c] || ""} ${esc(c)}</button>`).join("")}</div>
     </div>
     ${checkN || soonN ? `<p class="note" style="margin:0 0 10px">${soonN ? `⏳ Скоро испортится: ${soonN}. ` : ""}${checkN ? `🔎 Проверить: ${checkN} — количество может быть неточным.` : ""}</p>` : ""}
@@ -121,6 +122,7 @@ function renderHome() {
   hq.oninput = () => { S.homeQ = hq.value; renderHome(); const n = $("#hq"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   $$(".chip", el).forEach(b => b.onclick = () => { S.homeCat = b.dataset.c; renderHome(); });
   $("#add-prod", el).onclick = addProduct;
+  $("#show-empty", el).onchange = e => { S.showEmpty = e.target.checked; loadHome(); };
   $$("[data-act]", el).forEach(b => b.onclick = () => stockAction(b.dataset.act, b.dataset.n));
 }
 
@@ -136,7 +138,7 @@ function rowHtml(i) {
        <span class="q">${esc(num(i.qty))} ${esc(i.unit)}</span>
        <button class="btn icon sm" data-act="plus" data-n="${n}" aria-label="Больше">＋</button>`;
   const fz = i.frozen === "all";
-  return `<div class="row"><div class="nm">${n}${tags}</div>
+  return `<div class="row ${+i.qty > 0 ? "" : "gone"}"><div class="nm">${n}${tags}${+i.qty > 0 ? "" : ` <span class="tag out">закончилось</span>`}</div>
     <div class="qty-ctl">${ctl}<button class="btn icon sm ghost frz-btn ${fz ? "on" : ""}" data-act="${fz ? "defrost" : "freeze"}" data-n="${n}"
       aria-label="${fz ? "Разморозить" : "Заморозить"}" title="${fz ? "Разморозить" : "Заморозить"}">❄️</button><button class="btn icon sm ghost" data-act="more" data-n="${n}" aria-label="Действия">⋯</button></div></div>`;
 }
@@ -163,6 +165,7 @@ async function stockAction(act, name) {
       <label class="full">Сколько есть на самом деле (${esc(i.unit)})<input name="qty" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.qty))}"></label>
       <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="soon" ${i.spoils_soon ? "checked" : ""}> Скоро испортится</label>
       ${i.presence ? "" : `<label>❄️ Из них в морозилке (${esc(i.unit)})<input name="frozen" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.frozen_qty || 0))}"></label>`}
+      <label class="full">Категория<select name="category">${S.cats.map(c => `<option ${c[0] === i.cat ? "selected" : ""}>${esc(c[0])}</option>`).join("")}</select></label>
       <label${i.presence ? ` class="full"` : ""}>Как размораживать<select name="defrost">
         <option value="">по умолчанию${i.defrost ? " (" + esc(DEFROST[i.defrost]) + ")" : ""}</option>
         ${Object.entries(DEFROST).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join("")}</select></label>
@@ -180,6 +183,7 @@ async function stockAction(act, name) {
     const q = res.get("qty");
     if (q !== "" && (+q !== +i.qty || i.conf === "check")) r = await api("POST", "/stock/adjust", { product: name, qty: +q, reason: "поправлено вручную" });
     if (res.get("defrost")) await api("POST", "/products/defrost", { product: name, mode: res.get("defrost") });
+    if (res.get("category") && res.get("category") !== i.cat) await api("POST", "/products/category", { product: name, category: res.get("category") });
     const total = q !== "" ? +q : +i.qty;
     let want = i.presence ? (res.get("frozenall") === "on" ? total : 0) : Math.min(+(res.get("frozen") || 0), total);
     const have = Math.min(+(i.frozen_qty || 0), total);

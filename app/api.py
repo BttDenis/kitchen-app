@@ -12,15 +12,6 @@ from .units import fmt_qty, norm_name
 
 router = APIRouter(prefix="/api")
 
-CATEGORIES = [
-    ["Мясо", "🥩"], ["Птица", "🍗"], ["Рыба и морепродукты", "🐟"], ["Молочное и яйца", "🥛"], ["Сыры", "🧀"],
-    ["Колбасы и деликатесы", "🥓"], ["Овощи и зелень", "🥕"], ["Фрукты и ягоды", "🍎"],
-    ["Крупы, макароны, бобовые", "🌾"], ["Мука и выпечка", "🥖"], ["Консервы", "🥫"], ["Соусы", "🥫"],
-    ["Специи и приправы", "🧂"], ["Масла и уксусы", "🫒"], ["Орехи и сухофрукты", "🥜"], ["Сладкое", "🍫"],
-    ["Заморозка и полуфабрикаты", "❄️"], ["Напитки", "🥤"], ["Прочее", "📦"],
-]
-
-
 def call(fn, *args, **kwargs):
     try:
         with db.transaction() as conn:
@@ -35,12 +26,32 @@ def call(fn, *args, **kwargs):
 
 @router.get("/categories")
 def categories():
-    return CATEGORIES
+    return call(lambda conn: [[c["name"], c["icon"]] for c in domain.list_categories(conn)])
+
+
+class CategoryIn(BaseModel):
+    name: str
+    icon: str | None = None
+
+
+@router.post("/categories")
+def category_add(c: CategoryIn):
+    return call(domain.add_category, c.name, c.icon)
+
+
+class ProductCategory(BaseModel):
+    product: str
+    category: str
+
+
+@router.post("/products/category")
+def product_category(pc: ProductCategory):
+    return call(domain.set_product_category, pc.product, pc.category)
 
 
 @router.get("/stock")
-def stock():
-    return call(domain.get_stock)
+def stock(include_empty: bool = False):
+    return call(domain.get_stock, None, None, include_empty)
 
 
 class Adjust(BaseModel):

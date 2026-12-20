@@ -23,6 +23,10 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
   и как размораживать (накануне в холодильник / за 1–2 ч при комнатной / сразу из морозилки; по умолчанию по
   категории). В плане — «❄️ Разморозить» у блюда, напоминание «На завтра: достать из морозилки» накануне и
   шаг «Разморозка» перед рецептом. Готовка списывает сначала незамороженное, потом из морозилки.
+- **Категории** — в таблице `categories` (название, иконка, порядок); добавить — MCP `add_category` или
+  `POST /api/categories`. Новые продукты получают категорию по правилам `CATEGORY_RULES` в `domain.py`;
+  «Прочее» разносится `scripts/recategorize.py`. Всё, что попадает в «Заморозка и полуфабрикаты», сразу
+  считается замороженным. Закончившиеся продукты (0) скрыты в «Дома» (переключатель «Показать закончившиеся»).
 - PWA: manifest + service worker (кэширует только статику, `/api` никогда). Тема — по системе.
   На телефоне вкладки внизу.
 
@@ -45,7 +49,7 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
   путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
 - `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
-- Инструменты (18, включая freeze_product и defrost_product): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+- Инструменты (21, включая freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
   upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
   add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
 - `mark_cooked` также записывает КБЖУ каждому человеку (поровну или `split`); `undo_event` убирает и это.

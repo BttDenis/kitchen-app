@@ -120,6 +120,9 @@ def run(conn, data: dict) -> dict:
             conn.execute("INSERT INTO people(name, kcal_target, protein_target, fat_target, carbs_target, fiber_target)"
                          " VALUES (?,?,?,?,?,?)", (person, t.get("kcal"), t.get("p"), t.get("f"), t.get("c"), t.get("fiber")))
 
+    # 8. «Прочее» → категории по правилам; заморозка — сразу в морозилку
+    stats["recategorized"] = domain.recategorize(conn)
+
     q = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
     stats.update(
         products=q("SELECT COUNT(*) FROM products"),

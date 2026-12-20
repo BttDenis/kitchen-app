@@ -93,12 +93,60 @@ def add_alias(conn, product_id: int, alias: str) -> None:
         conn.execute("UPDATE products SET aliases=? WHERE id=?", (json.dumps(aliases, ensure_ascii=False), product_id))
 
 
+FREEZER_CATEGORY = "Заморозка и полуфабрикаты"
+
+# Правила категорий по названию (по порядку, первое совпадение). Ключ — начало слова или фраза.
+CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
+    (FREEZER_CATEGORY, ("заморож", "мороженое")),
+    ("Консервы", ("консерв", "кокосовое молоко", "кукуруза", "шпроты", "тунец в", "оливки", "маслины")),
+    ("Фрукты и ягоды", ("сок лайма", "сок лимона", "цедра")),
+    ("Напитки и жидкости", ("вода", "сироп", "лимонад", "сок", "лимончелло", "вино", "ликер", "пиво", "ром ",
+                            "коньяк", "водка", "кола", "газиров", "морс", "компот", "чай", "кофе", "тоник")),
+    ("Молочка", ("молоко", "йогурт", "сливки", "сметан", "маскарпоне", "творог", "кефир", "ряженк",
+                 "сливочное масло", "масло сливочное", "яйц", "яйцо", "желток", "белок яичн")),
+    ("Сыры", ("сыр", "пармезан", "моцарел", "рикотт", "фета", "брынз", "гауда", "чеддер")),
+    ("Колбасы и деликатесы", ("бекон", "колбас", "ветчин", "сосиск", "сардельк", "салями", "хамон", "прошутто")),
+    ("Птица", ("куриц", "курин", "индейк", "индюш", "утк", "утин", "цыпл")),
+    ("Рыба и морепродукты", ("лосос", "рыб", "кревет", "тунец", "треск", "семг", "форел", "кальмар", "миди",
+                             "икра", "краб")),
+    ("Мясо", ("фарш", "мясо", "свин", "говяд", "говяж", "ребр", "телят", "баран", "стейк")),
+    ("Сладкое", ("шоколад", "савоярди", "какао", "мед", "печенье", "конфет", "мармелад", "варенье", "нутелл")),
+    ("Соусы", ("соус", "васаби", "кетчуп", "майонез", "горчиц", "том-ям", "том ям", "мисо", "песто", "терияки")),
+    ("Специи и приправы", ("соль", "перец черн", "черный перец", "перец молот", "паприка", "ваниль", "куркума",
+                           "корица", "специ", "приправ", "кориандр", "зира", "даши", "бульон")),
+    ("Масла и уксусы", ("масло", "уксус")),
+    ("Крупы, макароны, бобовые", ("паста", "спагетти", "макарон", "рис", "гречк", "булгур", "кускус", "чечевиц",
+                                  "нут", "фасол", "овсян", "лапш", "киноа", "перловк", "пшен", "вакамэ")),
+    ("Мука и выпечка", ("мука", "панко", "сухар", "хлеб", "булк", "лаваш", "сахар", "дрожж", "разрыхл", "крахмал",
+                        "тесто")),
+    ("Орехи и сухофрукты", ("орех", "миндал", "кешью", "фундук", "кунжут", "изюм", "курага", "чернослив", "семечк",
+                            "кокосовая стружка")),
+    ("Овощи и зелень", ("картоф", "морков", "огур", "помидор", "томат", "лук", "чеснок", "имбир", "зелень", "укроп",
+                        "петрушк", "кинз", "базилик", "салат", "шпинат", "бок-чой", "капуст", "гриб", "шампиньон",
+                        "шимеджи", "эноки", "шиитаке", "перец болгар", "кабач", "баклаж", "свекл", "редис",
+                        "сельдер", "тыкв")),
+    ("Фрукты и ягоды", ("авокадо", "груш", "яблок", "банан", "лайм", "лимон", "мандарин", "апельсин", "ананас",
+                        "ягод", "клубник", "малин", "виноград", "киви", "манго", "черник", "голубик", "гранат")),
+]
+
+
+def guess_category(name: str) -> str | None:
+    n = norm_name(name)
+    for cat, kws in CATEGORY_RULES:
+        for kw in kws:
+            if re.search(r"(^|\s)" + re.escape(kw), n):
+                return cat
+    return None
+
+
 def create_product(conn, name: str, unit: str | None = None, category: str | None = None,
                    track_mode: str | None = None, note: str | None = None) -> int:
     cu, _ = canon_unit(unit)
+    if not category or category == DEFAULT_CATEGORY:
+        category = guess_category(name) or DEFAULT_CATEGORY
     cur = conn.execute(
         "INSERT INTO products(name, category, unit, track_mode, note) VALUES (?,?,?,?,?)",
-        (name.strip(), category or DEFAULT_CATEGORY, cu or "г",
+        (name.strip(), category, cu or "г",
          track_mode or guess_track_mode(name, category, unit), note),
     )
     return cur.lastrowid
@@ -112,6 +160,58 @@ def get_or_create_product(conn, name: str, unit=None, category=None, prefix=True
         return r, False
     pid = create_product(conn, name, unit, category)
     return conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone(), True
+
+
+def list_categories(conn) -> list[dict]:
+    rows = conn.execute("SELECT c.name, c.icon, COUNT(s.product_id) AS n FROM categories c"
+                        " LEFT JOIN products p ON p.category = c.name"
+                        " LEFT JOIN stock s ON s.product_id = p.id AND s.qty > 0"
+                        " GROUP BY c.name ORDER BY c.sort, c.name").fetchall()
+    return [{"name": r["name"], "icon": r["icon"], "in_stock": r["n"]} for r in rows]
+
+
+def add_category(conn, name: str, icon: str | None = None, after: str | None = None) -> dict:
+    name = name.strip()
+    if not name:
+        raise ValueError("Пустое название категории")
+    if any(norm_name(r[0]) == norm_name(name) for r in conn.execute("SELECT name FROM categories")):
+        raise ValueError(f"Категория «{name}» уже есть")
+    sort = 500
+    if after:
+        r = conn.execute("SELECT sort FROM categories WHERE name=?", (after,)).fetchone()
+        if r:
+            sort = r["sort"] + 1
+    conn.execute("INSERT INTO categories(name, icon, sort) VALUES (?,?,?)", (name, icon or "📦", sort))
+    return {"name": name, "icon": icon or "📦"}
+
+
+def set_product_category(conn, product: str, category: str) -> dict:
+    if not conn.execute("SELECT 1 FROM categories WHERE name=?", (category,)).fetchone():
+        raise NotFound(f"Нет категории «{category}». Есть: " + ", ".join(c["name"] for c in list_categories(conn)))
+    p = product_by_name(conn, product)
+    conn.execute("UPDATE products SET category=? WHERE id=?", (category, p["id"]))
+    if category == FREEZER_CATEGORY and current_qty(conn, p["id"]) - frozen_qty(conn, p["id"]) > 0:
+        set_frozen(conn, p["name"], created_by="category")
+    return {"name": p["name"], "category": category}
+
+
+def recategorize(conn) -> dict:
+    """Разносит «Прочее» по категориям по правилам и замораживает остатки в категории «Заморозка»."""
+    moved = {}
+    for r in conn.execute("SELECT * FROM products WHERE category=?", (DEFAULT_CATEGORY,)).fetchall():
+        cat = guess_category(r["name"])
+        if cat:
+            has_stock = conn.execute("SELECT 1 FROM event_lines WHERE product_id=?", (r["id"],)).fetchone()
+            mode = r["track_mode"] if has_stock else guess_track_mode(r["name"], cat, r["unit"])
+            conn.execute("UPDATE products SET category=?, track_mode=? WHERE id=?", (cat, mode, r["id"]))
+            moved.setdefault(cat, []).append(r["name"])
+    frozen = []
+    for r in conn.execute("SELECT id, name FROM products WHERE category=?", (FREEZER_CATEGORY,)).fetchall():
+        if current_qty(conn, r["id"]) - frozen_qty(conn, r["id"]) > 1e-9:
+            set_frozen(conn, r["name"], created_by="category")
+            frozen.append(r["name"])
+    left = [r[0] for r in conn.execute("SELECT name FROM products WHERE category=?", (DEFAULT_CATEGORY,))]
+    return {"moved": moved, "frozen_now": frozen, "left_in_other": left}
 
 
 # ---------------------------------------------------------------- остатки и события
@@ -241,9 +341,11 @@ def create_event(conn, type_: str, date_: str, lines: list[tuple], source: str |
         (type_, date_, source, created_by, note, plan_id),
     )
     eid = cur.lastrowid
+    freezer = {r[0] for r in conn.execute("SELECT id FROM products WHERE category=?", (FREEZER_CATEGORY,))}
+    # приход в категорию «Заморозка» сразу считается замороженным
     conn.executemany(
         "INSERT INTO event_lines(event_id, product_id, delta, unit, frozen) VALUES (?,?,?,?,?)",
-        [(eid, l[0], l[1], l[2], int(l[3]) if len(l) > 3 else 0) for l in lines],
+        [(eid, l[0], l[1], l[2], int(l[3]) if len(l) > 3 else int(l[1] > 0 and l[0] in freezer)) for l in lines],
     )
     return eid
 
@@ -431,7 +533,7 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
     for r in rows:
         if category and norm_name(category) not in norm_name(r["category"] or ""):
             continue
-        if not include_empty and r["qty"] <= 0 and r["confidence"] != "check":
+        if not include_empty and r["qty"] <= 1e-9:
             continue
         item = {"name": r["name"], "qty": fmt_qty(r["qty"]), "unit": r["unit"], "cat": r["category"],
                 "conf": r["confidence"]}

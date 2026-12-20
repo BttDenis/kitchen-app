@@ -133,3 +133,4 @@ nav .ic{margin-right:5px}
 .row .nm{flex:1 1 150px}
 .row .qty-ctl{margin-left:auto}
 @media (max-width:600px){ .qty-ctl .btn.icon.sm{min-width:38px;padding:2px} }
+.row.gone .nm{color:var(--muted)}
