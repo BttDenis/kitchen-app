@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кухонный планер</title>
+<meta name="claude:search" content="Домашний кухонный планер с вкладками: запасы продуктов по категориям, план блюд по дням, копилка рецептов, подсчёт БЖУ и клетчатки и список покупок. Карточки дней и рецептов в тёплой кухонной гамме. Похож на планировщик питания или meal planner.">
+<style>
+  :root{
+    --bg:#f7f4ef; --card:#fff; --ink:#2b2622; --muted:#8a8178; --line:#e8e1d8;
+    --accent:#c2643a; --accent-soft:#f6e6dc; --ok:#4f8a5b; --ok-soft:#e3efe5; --warn:#c9932b; --warn-soft:#f8eed8;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#1c1a18; --card:#262321; --ink:#efe9e2; --muted:#a39a90; --line:#3a3532;
+      --accent:#e08559; --accent-soft:#3b2a21; --ok:#7dbb88; --ok-soft:#23332636; --warn:#e2b257; --warn-soft:#3a3121; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:28px 20px 8px;max-width:1100px;margin:0 auto}
+  h1{margin:0;font-size:26px}
+  .sub{color:var(--muted);margin-top:4px}
+  nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+  nav .in{max-width:1100px;margin:0 auto;padding:0 12px;display:flex;gap:4px;overflow-x:auto}
+  nav button{border:0;background:none;color:var(--muted);font:inherit;font-weight:600;padding:14px 14px 12px;border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap}
+  nav button.on{color:var(--ink);border-color:var(--accent)}
+  nav .count{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:12px}
+  main{max-width:1100px;margin:0 auto;padding:20px}
+  section{display:none} section.on{display:block}
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+  input[type=search]{flex:1;min-width:200px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+  .chip{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 12px;border-radius:20px;cursor:pointer;font:inherit;font-size:13px}
+  .gear{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 14px;font-size:14px;line-height:1.5}
+  .gear b{display:block;margin-bottom:2px}
+  .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card h3{margin:0 0 10px;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+  .card h3 small{color:var(--muted);font-weight:500}
+  .row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px dashed var(--line)}
+  .row:first-of-type{border-top:0}
+  .q{color:var(--muted);white-space:nowrap}
+  .tag{font-size:11px;padding:1px 7px;border-radius:8px;margin-left:6px;vertical-align:1px}
+  .tag.soon{background:var(--warn-soft);color:var(--warn)}
+  .tag.out{background:var(--accent-soft);color:var(--accent)}
+  .note{color:var(--muted);font-size:12px}
+  .empty{padding:40px 20px;text-align:center;color:var(--muted);border:2px dashed var(--line);border-radius:14px}
+  .days{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+  .day.today{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+  .day.past{opacity:.55}
+  .day .date{font-weight:700}
+  .day .wd{color:var(--muted);font-weight:500;margin-left:6px}
+  .meal{margin-top:10px;padding:10px;border-radius:10px;background:var(--bg)}
+  .meal .mt{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .meal .dn{font-weight:600;margin:2px 0 6px}
+  .meal ul{margin:0;padding-left:18px;color:var(--muted);font-size:13px}
+  .meal .have{color:var(--ok)}
+  .eat{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer;margin-bottom:6px;min-height:32px}
+  .eat input{width:20px;height:20px;accent-color:var(--ok);margin:0}
+  .meal.eaten{background:var(--ok-soft)}
+  .meal.eaten .eat{color:var(--ok);font-weight:600}
+  .meal.missed{box-shadow:inset 0 0 0 2px var(--warn)}
+  .meal.missed .eat{color:var(--warn);font-weight:600}
+  .day.past{opacity:1}
+  .meal .buy{color:var(--accent)}
+  .ngrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 16px}
+  .ngrid b{font-size:13px;font-weight:600}
+  .nb{height:8px;border-radius:4px;background:var(--line);margin:4px 0 2px;overflow:hidden}
+  .nb div{height:100%;border-radius:4px}
+  .recipe details{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
+  .recipe summary{cursor:pointer;font-weight:600}
+  .recipe ul,.recipe ol{margin:6px 0;padding-left:20px;font-size:14px}
+  .recipe ol li{margin-bottom:6px}
+  .recipe .mt{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-top:8px}
+  .free{color:var(--muted);font-size:13px;margin-top:10px}
+  .shop li{list-style:none;display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px dashed var(--line)}
+  .shop ul{margin:0;padding:0}
+  .shop li:first-child{border-top:0}
+  .shop input{width:18px;height:18px;margin-top:2px;accent-color:var(--ok)}
+  .shop li.done .nm{text-decoration:line-through;color:var(--muted)}
+  .shop .for{font-size:12px;color:var(--muted)}
+  .stats{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+  .stat b{font-size:20px;display:block}
+  .stat span{color:var(--muted);font-size:12px}
+  .btn{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px;border-radius:10px;cursor:pointer;font:inherit;font-size:13px}
+  @media print{nav,.toolbar,.btn{display:none} section{display:block!important;page-break-after:always} body{background:#fff}}
+</style>
+</head>
+<body>
+<header>
+  <h1>🍳 Кухонный планер</h1>
+  <div class="sub" id="period"></div>
+</header>
+<nav><div class="in">
+  <button data-tab="home" class="on">🏠 Что есть дома<span class="count" id="c-home"></span></button>
+  <button data-tab="menu">📅 План<span class="count" id="c-menu"></span></button>
+  <button data-tab="book">📖 Меню<span class="count" id="c-book"></span></button>
+  <button data-tab="nutr">📊 Питание</button>
+  <button data-tab="shop">🛒 Список покупок<span class="count" id="c-shop"></span></button>
+</div></nav>
+<main>
+  <section id="home" class="on">
+    <div class="toolbar"><input type="search" id="q" placeholder="Найти продукт…"><div id="places"></div></div>
+    <div class="gear"><b>🍳 Техника на кухне</b><div>Сковородка · Кастрюля · Плита · Духовка · Аэрогриль · Тостер · Сода-стример · Миксер · Венчик</div></div>
+    <div id="home-body"></div>
+  </section>
+  <section id="menu">
+    <div id="menu-body"></div>
+  </section>
+  <section id="book">
+    <div class="toolbar"><input type="search" id="qb" placeholder="Найти блюдо или ингредиент…"></div>
+    <div id="book-body"></div>
+  </section>
+  <section id="nutr"><div id="nutr-body"></div></section>
+  <section id="shop">
+    <button id="reset" hidden></button>
+    <div id="shop-body"></div>
+  </section>
+</main>
+
+<script>
+/* ===================== ДАННЫЕ (их заполняет Claude) ===================== */
+
+// Категории продуктов (порядок = порядок карточек)
+const CATEGORIES = [
+  ["Мясо","🥩"],["Птица","🍗"],["Рыба и морепродукты","🐟"],["Молочное и яйца","🥛"],["Сыры","🧀"],
+  ["Колбасы и деликатесы","🥓"],["Овощи и зелень","🥕"],["Фрукты и ягоды","🍎"],["Крупы, макароны, бобовые","🌾"],
+  ["Мука и выпечка","🥖"],["Консервы","🥫"],["Соусы","🥫"],["Специи и приправы","🧂"],["Масла и уксусы","🫒"],
+  ["Орехи и сухофрукты","🥜"],["Сладкое","🍫"],["Заморозка и полуфабрикаты","❄️"],["Напитки","🥤"],["Прочее","📦"]
+];
+
+// Что есть дома. cat — одна из CATEGORIES. expires (необязательно): "2026-12-25"
+const INVENTORY = [
+  // { name: "Яйца", qty: 10, unit: "шт", cat: "Молочное и яйца", expires: "2026-12-28" },
+  { name: "Даши Shimaya (порошок для бульона)", qty: 8, unit: "пакетиков по 5 г", cat: "Специи и приправы" },
+  { name: "Соус Kikkoman Teriyaki Wok с жареным кунжутом", qty: 250, unit: "мл", cat: "Соусы" },
+  { name: "Шпроты в масле Bering", qty: 160, unit: "г", cat: "Консервы" },
+  { name: "Кокосовое молоко Aroy-D Original", qty: 250, unit: "мл", cat: "Консервы", note: "для кокосового тирамису" },
+  { name: "Ананас кусочками в собственном соку K-Classic", qty: 2, unit: "банки по 137 г", cat: "Консервы" },
+  { name: "Миндальные лепестки REWE (бланшированный миндаль)", qty: 100, unit: "г", cat: "Орехи и сухофрукты" },
+  { name: "Кокосовая стружка ja!", qty: 200, unit: "г", cat: "Орехи и сухофрукты" },
+  { name: "Кунжут белый Golden Lion", qty: 1, unit: "пакет", cat: "Орехи и сухофрукты" },
+  { name: "Мисо-паста Shinjyo Shiro (светлая)", qty: 500, unit: "г", cat: "Соусы", note: "после вскрытия хранить в холодильнике" },
+  { name: "Вакамэ Daesang Chungjungone (нарезанные)", qty: 20, unit: "г", cat: "Крупы, макароны, бобовые", note: "сушёные водоросли, ~8 порций" },
+  { name: "Грибы шимеджи коричневые", qty: 150, unit: "г", cat: "Овощи и зелень", expires: "2026-12-25", note: "для мисо-супа 28-го. Лучше заморозить, кидать в суп прямо замороженными" },
+  { name: "Песто Barilla базилик-лимон, замороженные кубики", qty: 19, unit: "кубиков по ~1 ч. л.", cat: "Заморозка и полуфабрикаты", note: "использовать почаще: в соусы с йогуртом, в пасту, к рыбе. Кубик можно класть прямо замороженным в горячее" },
+  { name: "Паста том-ям Lobo", qty: 30, unit: "г", cat: "Соусы" },
+  { name: "Гречка «Житница»", qty: 2, unit: "пачки по 800 г", cat: "Крупы, макароны, бобовые" },
+  { name: "Рис для суши Taiyori (short grain)", qty: 1, unit: "кг", cat: "Крупы, макароны, бобовые" },
+  { name: "Сахар мелкий Diamant Feinster Zucker", qty: 1, unit: "пачка", cat: "Мука и выпечка", note: "быстро растворяется, хорош для кремов и десертов" },
+  { name: "Мёд Maribel жидкий (лесной с цветочным), бутылка-дозатор", qty: 1, unit: "шт", cat: "Сладкое" },
+  { name: "Масло для жарки: Bertolli Brat-Olivenöl, спрей", qty: 1, unit: "шт", cat: "Масла и уксусы", note: "оливковое, для сильного нагрева" },
+  { name: "Грибы шимеджи белые", qty: 150, unit: "г", cat: "Овощи и зелень", expires: "2026-12-25", note: "для мисо-супа 28-го. Лучше заморозить, кидать в суп прямо замороженными" },
+];
+
+// Меню — копилка всех блюд, которые мы готовим. Отсюда берём блюда при планировании.
+// ingredients / sauce: [название, количество, единица]
+const RECIPES = [
+  { name: "Буррито-боул с беконом, ананасом и жареным яйцом", type: "Основное", time: "30 мин", portions: 2,
+    nutrition: { kcal: 1130, p: 37, f: 60, c: 113, fiber: 7 }, // на 1 порцию, примерно
+    ingredients: [["Рис","1","стакан"],["Бекон кубиками","150–200","г"],["Ананас замороженный","150–200","г"],["Помидоры",2,"шт"],["Огурец",1,"шт"],
+      ["Кукуруза","",""],["Яйца",2,"шт"],["Сыр тёртый","пара горстей",""],["Лайм","1–2","шт"],["Чеснок",2,"зубчика"],
+      ["Паприка","1","ч. л."],["Масло для жарки","",""]],
+    sauce: [["Йогурт натуральный",4,"ст. л."],["Сыр тёртый (мелко)",1,"ст. л."],["Сок лайма",1,"ст. л."],["Чеснок",1,"зубчик"],["Соль","щепотка",""]],
+    steps: ["Ананас достань заранее и разморозь, слей воду. Рис свари, смешай с соком половины лайма и щепоткой соли.",
+      "Соус: смешай йогурт, тёртый сыр, сок лайма, измельчённый чеснок и соль.",
+      "Помидоры и огурец нарежь кубиками.",
+      "Бекон обжарь на сухой сковороде 5–7 минут до хруста. Жир не сливай: добавь на него кукурузу, паприку и чеснок, прогрей 2 минуты. Бекон уже солёный, поэтому соль сюда не добавляй.",
+      "Ананас обжарь в этой же сковороде 1–2 минуты до лёгкой карамели.",
+      "Яйца пожарь последними, чтобы желток остался жидким.",
+      "Собирай боул: рис, бекон с кукурузой, помидоры, огурец, ананас, тёртый сыр, яйцо сверху, поверх полей соусом и сбрызни лаймом."] },
+  { name: "Гречка с грибами и кунжутом", type: "Основное", time: "30 мин", portions: 2,
+    nutrition: { kcal: 640, p: 21, f: 33, c: 72, fiber: 11 },
+    ingredients: [["Гречка","1","стакан"],["Шампиньоны",300,"г"],["Чеснок","2–3","зубчика"],["Соевый соус","1","ст. л."],["Сливочное масло","10","г"],
+      ["Кунжут","1","ст. л."],["Масло для жарки","",""],["Песто Barilla базилик-лимон","2","ст. л."],["Греческий йогурт","3–4","ст. л."],["Соль, чёрный перец","",""],["Укроп замороженный","по желанию",""],["Сок лайма","пара капель",""]],
+    steps: ["Гречку промой, обсуши и обжарь 2–3 минуты на сухой сковороде, пока не запахнет орехом.",
+      "Залей 2 стаканами холодной воды, добавь щепотку соли. Доведи до кипения, убавь огонь, накрой крышкой и вари 15 минут, пока вода не впитается. Сними с огня и дай постоять под крышкой 5 минут.",
+      "Шампиньоны нарежь пластинками. Обжарь в масле на сильном огне в два захода, по 5–6 минут, не накрывая крышкой, пока вода не выпарится и грибы не подрумянятся.",
+      "Когда грибы подрумянятся, всыпь кунжут и обжарь вместе с ними ещё 1–2 минуты, помешивая.",
+      "Верни все грибы в сковороду, добавь измельчённый чеснок, соевый соус и перец, жарь ещё 1 минуту. Соль пробуй в конце, соевый соус уже солёный.",
+      "Смешай гречку с грибами и кусочком сливочного масла.",
+      "Соус: смешай 2 ст. л. лимонного песто с 3–4 ст. л. греческого йогурта, не прогревая.",
+      "Выложи гречку с грибами в тарелки, сверху полей соусом, посыпь укропом и сбрызни лаймом."] },
+  { name: "Карбонара с салатом", type: "Основное", time: "20 мин", portions: 2,
+    nutrition: { kcal: 940, p: 39, f: 52, c: 76, fiber: 5 },
+    ingredients: [["Паста (спагетти или любая длинная)",200,"г"],["Бекон кубиками",150,"г"],["Яйца","2 шт. + 1 желток",""],
+      ["Пармезан, мелко натёртый",50,"г"],["Чёрный перец свежемолотый","1","ч. л."],["Соль для воды","",""]],
+    side: [["Огурец",1,"шт"],["Помидор",1,"шт"],["Зелень","пучок",""],["Масло оливковое","1","ст. л."],["Соль","щепотка",""]],
+    steps: ["Пасту свари в подсоленной воде до аль денте. Соли чуть слабее обычного: бекон и пармезан и так солёные. Перед сливом отлей полстакана воды от пасты.",
+      "Пока варится паста, обжарь бекон на сухой сковороде 5–7 минут до хруста. Жир оставь, сковороду сними с огня.",
+      "Смешай в миске яйца, желток, пармезан и перец до однородной массы. Влей 1–2 ст. л. горячей воды от пасты и быстро размешай.",
+      "Дай сковороде с беконом остыть примерно минуту, чтобы яйца не свернулись.",
+      "Выложи горячую пасту в сковороду с беконом и жиром, перемешай.",
+      "Сразу влей яичную смесь и 2–3 ст. л. воды от пасты, быстро перемешивай 30–40 секунд. Огонь не включай.",
+      "Если соус слишком густой, добавь ещё воды от пасты. Подавай сразу, сверху пармезан и перец.",
+      "К пасте: нарежь огурец, помидор и зелень, заправь маслом и щепоткой соли."] },
+  { name: "Корейские рулетики в листьях салата", type: "Основное", time: "30 мин + маринование 1–2 ч", portions: 2,
+    nutrition: { kcal: 680, p: 50, f: 38, c: 31, fiber: 4 },
+    ingredients: [["Мясо (свинина или говядина) кубиками","400–500","г"],["Листовой салат","1 большая","упаковка"],["Огурец",1,"шт"],["Морковь",1,"шт"],
+      ["Ананас консервированный","несколько","ломтиков"],["Кунжут","для посыпки",""]],
+    sauce: [["Соевый соус (в маринад)",3,"ст. л."],["Мёд",1,"ст. л."],["Груша","четверть",""],["Чеснок (в маринад)",3,"зубчика"],["Имбирь","1–2","см"],["Масло",1,"ст. л."],
+      ["Соевый соус (для подачи)",2,"ст. л."],["Сок лайма",1,"ст. л."],["Чеснок (для подачи)",1,"зубчик"],["Васаби","на кончике ложки, по вкусу",""]],
+    steps: ["Каждый кубик мяса разрежь на 2–3 тонкие пластинки поперёк волокон. Если мясо чуть подморозить, режется легко.",
+      "Маринад: смешай 3 ст. л. соевого соуса, мёд, грушу на мелкой тёрке, чеснок, тёртый имбирь и масло. Залей мясо и оставь на 1–2 часа в холодильнике (минимум 30 минут).",
+      "Перед жаркой стряхни с мяса маринад, остаток не выливай.",
+      "Обжарь мясо на очень горячей сковороде небольшими порциями по 2–3 минуты до румяной корочки, чтобы оно не тушилось. Если оставила кубики целыми, жарь по 4–5 минут.",
+      "Верни всё мясо в сковороду, влей остаток маринада и прогрей 1 минуту, чтобы мясо покрылось глазурью.",
+      "Соус для подачи: смешай 2 ст. л. соевого соуса, сок лайма, измельчённый чеснок и васаби по вкусу.",
+      "Огурец нарежь полосками, морковь тонкой соломкой, ананас кусочками. Листья салата вымой и обсуши.",
+      "Сборка: в лист выложи мясо, огурец, морковь, кусочек ананаса, добавь каплю соуса, посыпь кунжутом и заверни."] },
+  { name: "Салат с креветками и фруктами", type: "Основное", time: "20 мин", portions: 2,
+    nutrition: { kcal: 490, p: 33, f: 29, c: 27, fiber: 8 },
+    ingredients: [["Креветки очищенные","250–300","г"],["Листовой салат","",""],["Авокадо",1,"шт"],["Ананас консервированный","несколько","ломтиков"],
+      ["Груша","1/2",""],["Чеснок","1–2","зубчика"],["Лайм","1–2","шт"],["Масло для жарки","",""],["Кунжут","по желанию",""]],
+    sauce: [["Соевый соус",2,"ст. л."],["Сок лайма",1,"ст. л."],["Имбирь","1","см"],["Мёд",1,"ч. л."],["Масло",1,"ст. л."]],
+    steps: ["Креветки разморозь и обсуши бумажным полотенцем.",
+      "Заправка: смешай соевый соус, сок лайма, тёртый имбирь, мёд и масло.",
+      "Кунжут подсуши 1 минуту на сухой сковороде, пока не запахнет.",
+      "Салат порви руками, ананас и грушу нарежь кубиками, авокадо ломтиками.",
+      "Креветки обжарь на сильном огне 2–3 минуты до розового цвета. Измельчённый чеснок добавь только в последние 30 секунд, чтобы не подгорел. В конце сбрызни лаймом.",
+      "Выложи на тарелки салат, фрукты и авокадо, сверху тёплые креветки, полей заправкой и посыпь кунжутом."] },
+  { name: "Мисо-суп с лососем и грибами", type: "Суп", time: "20 мин", portions: 2,
+    nutrition: { kcal: 410, p: 34, f: 23, c: 13, fiber: 4 },
+    ingredients: [["Лосось","250–300","г"],["Азиатские грибы (эноки, шиитаке или шимеджи)","150–200","г"],["Мисо-паста","2–3","ст. л."],
+      ["Даши (порошок для бульона)",1,"ч. л."],["Вакамэ (сушёные водоросли)",1,"ст. л."],["Имбирь","2","см"],["Вода",700,"мл"],
+      ["Шпинат или бок-чой","горсть",""],["Тыквенное масло","несколько капель",""],["Кунжут","щепотка",""],["Укроп замороженный","по желанию",""]],
+    steps: ["Вакамэ замочи в холодной воде на 5 минут, пока не расправится, и откинь.",
+      "Вскипяти 700 мл воды с даши и тёртым имбирём.",
+      "Грибы разбери или нарежь: шиитаке ломтиками, эноки раздели на пучки. Добавь в бульон на 3–4 минуты.",
+      "Лосось нарежь кубиками по 2–3 см, добавь и вари на слабом огне 4–5 минут, до готовности рыбы.",
+      "Добавь вакамэ и шпинат (или бок-чой), подержи 1 минуту и сними кастрюлю с огня.",
+      "Мисо-пасту разведи в половнике бульона до однородности и влей обратно. Начни с 2 ложек и попробуй: даши уже солёный. После мисо суп не кипятить, иначе мисо потеряет вкус и аромат. Соль не добавляй.",
+      "Подавай с несколькими каплями тыквенного масла и подсушенным кунжутом, укроп по желанию."] },
+  { name: "Свиные рёбрышки в азиатской глазури с картошкой", type: "Основное", time: "2–2,5 ч, активно ~20 мин", portions: 2,
+    nutrition: { kcal: 1140, p: 56, f: 72, c: 66, fiber: 6 },
+    ingredients: [["Свиные рёбрышки","800 г – 1","кг"],["Картофель для аэрогриля (замороженный)","~400","г"],["Огурец",1,"шт"],["Кунжут","для посыпки",""],["Лайм (для салата)","1/2","шт"]],
+    sauce: [["Соевый соус",4,"ст. л."],["Мёд",2,"ст. л."],["Чеснок","3–4","зубчика"],["Имбирь","3","см"],["Сок лайма",2,"ст. л."],["Паприка",1,"ч. л."]],
+    steps: ["Утром 28-го переложи рёбрышки из морозилки в холодильник, килограмм оттаивает около суток.",
+      "Вечером 28-го смешай соевый соус, мёд, измельчённый чеснок, тёртый имбирь, сок лайма и паприку. Залей рёбрышки и оставь в холодильнике на ночь (минимум 1 час).",
+      "Заверни рёбрышки вместе с маринадом в фольгу и запекай при 160°C 1,5–2 часа, пока мясо не станет мягким.",
+      "Разверни фольгу, сок слей в сковороду и выпари на среднем огне 3–5 минут, пока не загустеет до глазури.",
+      "Подними духовку до 200°C, смажь рёбрышки глазурью и запекай ещё 15 минут, смазывая каждые 5 минут. Следи: мёд на такой температуре быстро подгорает.",
+      "Одновременно с глазировкой запусти картошку в аэрогриле по инструкции на пачке (обычно 200°C, 15–20 минут), встряхни на середине.",
+      "Огурец нарежь тонкими полосками, заправь соком половины лайма, щепоткой соли и подсушенным кунжутом.",
+      "Подавай рёбрышки с картошкой и огуречным салатом, сверху кунжут."] },
+  { name: "Азиатские тефтели с гречкой", type: "Основное", time: "30 мин", portions: 2,
+    nutrition: { kcal: 1020, p: 57, f: 43, c: 81, fiber: 10 },
+    ingredients: [["Говяжий фарш","400–500","г"],["Чеснок",2,"зубчика"],["Имбирь","1–2","см"],["Яйцо",1,"шт"],["Панко",2,"ст. л."],
+      ["Гречка","1","стакан"],["Кунжут","для подачи",""],["Масло","немного",""]],
+    sauce: [["Соевый соус","3 + 1 (в фарш)","ст. л."],["Мёд",1,"ст. л."],["Сок лайма",1,"ст. л."],["Вода","3–4","ст. л."]],
+    steps: ["Гречку промой, обсуши и обжарь 2–3 минуты на сухой сковороде, пока не запахнет орехом.",
+      "Залей 2 стаканами воды, посоли, доведи до кипения и вари под крышкой на слабом огне 15 минут. Сними с огня и дай постоять под крышкой 5 минут.",
+      "Смешай фарш с мелко порубленным чесноком, тёртым имбирём, яйцом, панко и 1 ст. л. соевого соуса. Сформируй небольшие шарики.",
+      "Сбрызни тефтели маслом и запекай в аэрогриле при 200°C 10–12 минут, встряхнув на середине.",
+      "Соус: смешай 3 ст. л. соевого соуса, мёд, сок лайма и воду, влей в сковороду и доведи до кипения.",
+      "Выложи тефтели в соус и уваривай без крышки 2–3 минуты, переворачивая, пока соус не загустеет и не облепит их глазурью.",
+      "Подавай тефтели на гречке, полей соусом из сковороды и посыпь кунжутом."] },
+  { name: "Лосось в мандариново-соевой глазури с запечёнными овощами", type: "Основное", time: "40 мин", portions: 2,
+    nutrition: { kcal: 770, p: 44, f: 33, c: 68, fiber: 9 },
+    ingredients: [["Лосось","2 стейка по 150–200","г"],["Картофель",3,"шт"],["Морковь",2,"шт"],["Цветная капуста замороженная","200–250","г"],["Масло, соль","",""]],
+    sauce: [["Мандарины","2–3 (сок и цедра)","шт"],["Соевый соус",3,"ст. л."],["Мёд",1,"ст. л."],["Чеснок",2,"зубчика"],["Имбирь","1–2","см"]],
+    steps: ["Вечером 30-го переложи лосось из морозилки в холодильник.",
+      "Разогрей духовку до 200°C. Глазурь: смешай сок и цедру мандаринов, соевый соус, мёд, измельчённый чеснок и тёртый имбирь. Раздели пополам.",
+      "Картофель нарежь дольками, морковь брусочками, сбрызни маслом, посоли и запекай на противне 25 минут.",
+      "Лосось залей половиной глазури на 15 минут, пока запекаются овощи.",
+      "Выложи лосось к овощам и запекай 10–12 минут.",
+      "Одновременно цветную капусту, не размораживая, сбрызни маслом, посоли и запеки в аэрогриле при 200°C 12–15 минут до румяности.",
+      "Оставшуюся глазурь уварь на сковороде 3–4 минуты до густоты.",
+      "За 2 минуты до готовности смажь лосось уваренной глазурью и включи гриль или верхний нагрев, чтобы появилась карамельная корочка.",
+      "Подавай сразу, пока лосось сочный: рыба, овощи с противня и цветная капуста из аэрогриля."] },
+  { name: "Тирамису мандарин–лимончелло", type: "Десерт", time: "30 мин + 8 ч в холодильнике", portions: 4,
+    ingredients: [["Савоярди","~12–14","шт"],["Маскарпоне",250,"г"],["Сливки 33%",75,"мл"],["Сахарная пудра",35,"г"],["Мандарины","6–7","шт"],
+      ["Лимон (цедра)","1/2","шт"],["Лимончелло","40 мл + 1 ст. л.",""],["Какао","для посыпки",""]],
+    steps: ["Делай вечером 19-го вместе с кокосовым: общий крем взбивается сразу на оба торта (см. шаг 2).",
+      "Общий крем на оба торта: 500 г маскарпоне, 150 мл холодных сливок 33% и 70 г сахарной пудры взбей до плотных пиков. Раздели пополам.",
+      "В эту половину вмешай цедру половины лимона и одного мандарина и 1 ст. л. лимончелло.",
+      "Пропитка: выжми сок из 4 мандаринов (~120 мл), добавь 40 мл лимончелло и 1 ч. л. сахара, размешай.",
+      "Ещё 2 мандарина почисти и раздели на дольки, сними плёнки (или просто разрежь дольки пополам).",
+      "Форма примерно 15×20 см: быстро окуни савоярди в пропитку (1–2 сек) и выложи слоем, сверху половину крема и дольки мандарина.",
+      "Второй слой савоярди, сверху остаток крема, разровняй. Накрой плёнкой и убери в холодильник минимум на 8 часов, лучше на ночь.",
+      "Перед подачей посыпь тонким слоем какао через ситечко и натри сверху немного цедры мандарина."] },
+  { name: "Кокосовый тирамису (без алкоголя)", type: "Десерт", time: "30 мин + 8 ч в холодильнике", portions: 4,
+    ingredients: [["Савоярди","~12–14","шт"],["Маскарпоне",250,"г"],["Сливки 33%",75,"мл"],["Сахарная пудра",35,"г"],["Кокосовое молоко","250","мл"],
+      ["Молоко",50,"мл"],["Кокосовая стружка","4","ст. л."],["Белый шоколад",30,"г"],["Ваниль","щепотка",""]],
+    steps: ["Утром 19-го убери пакет кокосового молока в холодильник: холодное лучше держит крем.",
+      "Вечером возьми вторую половину общего крема (см. тирамису мандарин–лимончелло). Хорошо встряхни пакет кокосового молока и вмешай в крем 50–60 мл по ложке вместе с ванилью. Если крем начнёт жидеть, остановись.",
+      "Кокосовую стружку подсуши на сухой сковороде 1–2 минуты до золотистого цвета.",
+      "Пропитка: остаток кокосового молока (~100 мл) и 50 мл молока.",
+      "Форма примерно 15×20 см: быстро окуни савоярди в пропитку (1–2 сек) и выложи слоем, сверху половину крема и 2 ст. л. кокосовой стружки.",
+      "Второй слой савоярди, сверху остаток крема, разровняй. Накрой плёнкой и убери в холодильник минимум на 8 часов.",
+      "Перед подачей посыпь оставшейся кокосовой стружкой и натёртым белым шоколадом."] },
+];
+
+// Нормы на 1 человека в день (пока ориентировочные, поправим под вас)
+const TARGETS = { kcal: 2000, p: 90, f: 70, c: 250, fiber: 28 };
+
+// План по дням. dish — название из RECIPES (ингредиенты подтянутся оттуда).
+// flags: { "Бекон кубиками": "есть" | "купить" }. Без отметки — сверяем с INVENTORY.
+const MENU = [
+  { date: "2026-12-18", meal: "", dish: "Буррито-боул с беконом, ананасом и жареным яйцом" },
+  { date: "2026-12-19", meal: "", dish: "Гречка с грибами и кунжутом", flags: { "Кунжут": "есть", "Песто Barilla базилик-лимон": "есть" } },
+  { date: "2026-12-20", meal: "", dish: "Карбонара с салатом" },
+  { date: "2026-12-20", meal: "Десерт", dish: "Тирамису мандарин–лимончелло", note: "Собрать вечером 19-го", flags: { "Савоярди": "есть", "Маскарпоне": "есть", "Сливки 33%": "есть", "Сахарная пудра": "есть", "Мандарины": "купить", "Лимон (цедра)": "есть", "Лимончелло": "есть", "Какао": "есть" } },
+  { date: "2026-12-20", meal: "Десерт", dish: "Кокосовый тирамису (без алкоголя)", note: "Собрать вечером 19-го, кокосовое молоко в холодильник утром 19-го", flags: { "Савоярди": "есть", "Маскарпоне": "есть", "Сливки 33%": "есть", "Сахарная пудра": "есть", "Кокосовое молоко": "есть", "Молоко": "купить", "Кокосовая стружка": "есть", "Белый шоколад": "купить", "Ваниль": "есть" } },
+  { date: "2026-12-21", meal: "", dish: "Корейские рулетики в листьях салата", flags: { "Листовой салат": "купить" } },
+  { date: "2026-12-27", meal: "", dish: "Салат с креветками и фруктами" },
+  { date: "2026-12-28", meal: "", dish: "Мисо-суп с лососем и грибами", flags: { "Азиатские грибы (эноки, шиитаке или шимеджи)": "есть", "Мисо-паста": "есть", "Даши (порошок для бульона)": "есть", "Вакамэ (сушёные водоросли)": "есть", "Шпинат или бок-чой": "купить" } },
+  { date: "2026-12-29", meal: "", dish: "Свиные рёбрышки в азиатской глазури с картошкой" },
+  { date: "2026-12-30", meal: "", dish: "Азиатские тефтели с гречкой", flags: { "Гречка": "есть" } },
+  { date: "2026-12-31", meal: "Днём", dish: "Лосось в мандариново-соевой глазури с запечёнными овощами" },
+];
+// подтягиваем ингредиенты из RECIPES
+MENU.forEach(m => { const r = RECIPES.find(r=>r.name===m.dish); if(!m.ingredients && r) m.ingredients = [...r.ingredients, ...(r.sauce||[]), ...(r.side||[])]; m.ingredients = (m.ingredients||[]).map(([n,q,u,f]) => [n,q,u,f||(m.flags||{})[n]]); });
+
+// Купить сверх меню (бытовое, «на всякий случай» и т.п.)
+const EXTRA = [
+  ["Панко", null, ""],
+];
+
+/* ===================== ЛОГИКА ===================== */
+const WD = ["вс","пн","вт","ср","чт","пт","сб"];
+const MONTHS = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
+const MEAL_ORDER = ["Завтрак","","Днём","Обед","Перекус","Ужин","Десерт"];
+const PLACE_ICON = Object.fromEntries(CATEGORIES);
+const key = (n,u) => n.trim().toLowerCase()+"|"+(u||"").trim().toLowerCase();
+const d = s => new Date(s+"T00:00:00");
+const iso = dt => dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0")+"-"+String(dt.getDate()).padStart(2,"0");
+const fmt = s => { const x=d(s); return x.getDate()+" "+MONTHS[x.getMonth()]; };
+const today = iso(new Date());
+const fmtQ = q => typeof q!=="number" ? q : (Number.isInteger(q) ? q : Math.round(q*100)/100);
+const esc = s => String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+const menuDates = [...new Set(MENU.map(m=>m.date))].sort();
+document.getElementById("period").textContent = menuDates.length ? "План на " + fmt(menuDates[0]) + (menuDates.length>1 ? " – " + fmt(menuDates[menuDates.length-1]) : "") : "Запасы, меню и покупки";
+
+// tabs
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button, section").forEach(e => e.classList.remove("on"));
+  b.classList.add("on"); document.getElementById(b.dataset.tab).classList.add("on");
+  location.hash = b.dataset.tab;
+});
+if (location.hash) { const b=document.querySelector(`nav button[data-tab="${location.hash.slice(1)}"]`); b && b.click(); }
+
+// inventory map
+const stock = {};
+INVENTORY.forEach(i => { const k=key(i.name,i.unit); stock[k]=(stock[k]||0)+(+i.qty||0); });
+
+/* ---- Дома ---- */
+let placeFilter = "Все";
+const catOf = i => PLACE_ICON[i.cat] ? i.cat : "Прочее";
+function renderHome(){
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const used = new Set(INVENTORY.map(catOf));
+  const chips = ["Все", ...CATEGORIES.map(c=>c[0]).filter(c=>used.has(c))];
+  document.getElementById("places").innerHTML = chips.length>1 ? chips.map(p=>`<button class="chip ${p===placeFilter?"on":""}" data-p="${esc(p)}">${PLACE_ICON[p]||""} ${esc(p)}</button>`).join(" ") : "";
+  document.querySelectorAll("#places .chip").forEach(c=>c.onclick=()=>{placeFilter=c.dataset.p;renderHome();});
+  const body = document.getElementById("home-body");
+  const items = INVENTORY.filter(i => (placeFilter==="Все"||catOf(i)===placeFilter) && (!q||i.name.toLowerCase().includes(q)));
+  const groups = {}; items.forEach(i => (groups[catOf(i)] ||= []).push(i));
+  const showEmpty = !q && placeFilter==="Все";
+  const cats = CATEGORIES.map(c=>c[0]).filter(c => groups[c] || (showEmpty && c!=="Прочее"));
+  const soonLimit = iso(new Date(Date.now()+3*864e5));
+  body.innerHTML = (INVENTORY.length?"":`<p class="note" style="margin:0 0 14px">Инвентаризация ещё впереди: категории уже готовы, продукты разложу по ним.</p>`) +
+    `<div class="grid">` + cats.map(p => { const list = groups[p]||[]; return `
+    <div class="card"><h3>${PLACE_ICON[p]||"📦"} ${esc(p)} <small>${list.length||""}</small></h3>
+    ${list.length ? list.sort((a,b)=>a.name.localeCompare(b.name,"ru")).map(i => {
+      let tag=""; if(i.expires){ if(i.expires<today) tag=`<span class="tag out">просрочено</span>`; else if(i.expires<=soonLimit) tag=`<span class="tag soon">до ${fmt(i.expires)}</span>`; }
+      return `<div class="row"><div>${esc(i.name)}${tag}${i.note?`<div class="note">${esc(i.note)}</div>`:""}</div><div class="q">${i.qty!=null?fmtQ(i.qty)+" "+esc(i.unit||""):""}</div></div>`;
+    }).join("") : `<div class="note">пусто</div>`}</div>`; }).join("") + `</div>` + (cats.length?"":`<div class="empty">Ничего не нашлось</div>`);
+}
+document.getElementById("q").oninput = renderHome;
+
+/* ---- Отметки «приготовили и съели» ---- */
+const EATEN_KEY = "kitchen-eaten";
+let eaten = {}; try { eaten = JSON.parse(localStorage.getItem(EATEN_KEY)||"{}"); } catch(e) {}
+let eatenDb = null;
+const eatId = (date,dish) => { let h=0; for(const ch of dish) h=(h*31+ch.charCodeAt(0))|0; return date+"_"+(h>>>0).toString(36); };
+const isEaten = m => !!eaten[eatId(m.date,m.dish)];
+function saveLocal(){ try { localStorage.setItem(EATEN_KEY, JSON.stringify(eaten)); } catch(e) {} }
+async function toggleEaten(date, dish, val){
+  const id = eatId(date,dish);
+  if(val) eaten[id]=true; else delete eaten[id];
+  saveLocal(); renderMenu();
+  if(eatenDb){ try { await eatenDb.doc("eaten/"+id).set({ date, dish, done: !!val, at: Date.now() }); } catch(e) { console.log("eaten save failed", e); } }
+}
+(async () => {
+  try {
+    const db = await window.claude?.use?.("db");
+    if(!db) return;
+    eatenDb = db;
+    db.collection("eaten").onSnapshot(snap => {
+      if(snap.metadata && snap.metadata.fromCache && !snap.docs.length) return;
+      const next = {};
+      snap.docs.forEach(doc => { const x = doc.data(); if(x && x.done) next[doc.id] = true; });
+      eaten = next; saveLocal(); renderMenu();
+    }, err => console.log("eaten load failed", err));
+  } catch(e) { console.log("db unavailable", e); }
+})();
+document.getElementById("menu-body").addEventListener("change", e => {
+  const c = e.target.closest("input[data-eat]"); if(!c) return;
+  const m = MENU[+c.dataset.eat]; toggleEaten(m.date, m.dish, c.checked);
+});
+
+/* ---- Меню ---- */
+function renderMenu(){
+  const days = menuDates;
+  if(!days.length){ document.getElementById("menu-body").innerHTML = `<div class="empty">Сюда перенесём всё, что у тебя уже запланировано.<br>Дни появятся сами, по мере того как будут блюда.</div>`; return; }
+  document.getElementById("menu-body").innerHTML = `<div class="days">` + days.map(day => {
+    const meals = MENU.filter(m=>m.date===day).sort((a,b)=>MEAL_ORDER.indexOf(a.meal)-MEAL_ORDER.indexOf(b.meal));
+    const cls = day===today?"today":(day<today?"past":"");
+    return `<div class="card day ${cls}"><div><span class="date">${fmt(day)}</span><span class="wd">${WD[d(day).getDay()]}${day===today?" · сегодня":""}</span></div>
+      ${meals.length ? meals.map(m=>{ const done=isEaten(m), missed=!done&&m.date<today; return `<div class="meal ${done?"eaten":""} ${missed?"missed":""}">
+        <label class="eat"><input type="checkbox" data-eat="${MENU.indexOf(m)}" ${done?"checked":""}> ${done?"Приготовили и съели":(missed?"Пропустили? Перенесём на другой день":"Приготовили и съели")}</label>
+        <div class="mt">${esc(m.meal||"")}</div><div class="dn">${esc(m.dish)}</div>
+        ${m.ingredients&&m.ingredients.length?`<ul>${m.ingredients.map(([n,q,u,f])=>`<li class="${f==="есть"||(!f&&stock[key(n,u)])?"have":(f==="купить"?"buy":"")}">${esc(n)}${q!=null&&q!==""?" — "+esc(fmtQ(q))+" "+esc(u||""):(u?" — "+esc(u):"")}${f==="купить"?" 🛒":""}</li>`).join("")}</ul>`:""}
+        ${m.note?`<div class="note">${esc(m.note)}</div>`:""}</div>`; }).join("") : `<div class="free">Пока ничего не запланировано</div>`}
+    </div>`;
+  }).join("") + `</div><p class="note" style="margin-top:14px">Зелёным отмечено то, что уже есть дома, 🛒 — что нужно купить.</p>`;
+  document.getElementById("c-menu").textContent = MENU.length || "";
+}
+
+/* ---- Покупки ---- */
+const DONE_KEY = "kitchen-shop-done";
+let done = {}; try { done = JSON.parse(localStorage.getItem(DONE_KEY)||"{}"); } catch(e) {}
+let shopDb = null;
+const shopId = name => { let h=0; for(const ch of name) h=(h*31+ch.charCodeAt(0))|0; return "i"+(h>>>0).toString(36); };
+function saveShopLocal(){ try { localStorage.setItem(DONE_KEY, JSON.stringify(done)); } catch(e) {} }
+async function setBought(name, val){
+  if(val) done[name]=true; else delete done[name];
+  saveShopLocal(); renderShop();
+  if(shopDb){ try { await shopDb.doc("shop/"+shopId(name)).set({ name, done: !!val, at: Date.now() }); } catch(e) { console.log("shop save failed", e); } }
+}
+(async () => {
+  try {
+    const db = await window.claude?.use?.("db");
+    if(!db) return;
+    shopDb = db;
+    db.collection("shop").onSnapshot(snap => {
+      if(snap.metadata && snap.metadata.fromCache && !snap.docs.length) return;
+      const next = {};
+      snap.docs.forEach(doc => { const x = doc.data(); if(x && x.done && x.name) next[x.name] = true; });
+      done = next; saveShopLocal(); renderShop();
+    }, err => console.log("shop load failed", err));
+  } catch(e) { console.log("db unavailable", e); }
+})();
+function shopList(){
+  const need = {};
+  MENU.filter(m=>m.date>=today||true).forEach(m => (m.ingredients||[]).forEach(([n,q,u,f]) => {
+    if (f!=="купить") return;
+    const k=key(n,u); need[k] ||= {name:n,unit:u||"",qty:0,dishes:new Set()};
+    if (typeof q==="number") need[k].qty += q; else if (q) need[k].txt = (need[k].txt?need[k].txt+" + ":"")+q+" "+(u||"");
+    need[k].dishes.add(m.dish);
+  }));
+  const out=[];
+  Object.entries(need).forEach(([k,v]) => { const left = v.qty-(stock[k]||0); if(left>0||(!v.qty&&!stock[k])) out.push({...v, buy:left>0?left:(v.txt||null), have:stock[k]||0, dishes:[...v.dishes]}); });
+  EXTRA.forEach(([n,q,u]) => out.push({name:n,unit:u||"",buy:q,have:0,dishes:[],extra:true}));
+  return out.sort((a,b)=>a.name.localeCompare(b.name,"ru"));
+}
+function renderShop(){
+  const all = shopList(); const body=document.getElementById("shop-body");
+  const list = all.filter(i=>!done[i.name]), bought = all.filter(i=>done[i.name]);
+  document.getElementById("c-shop").textContent = list.length || "";
+  document.getElementById("c-home").textContent = INVENTORY.length || "";
+  const item = (i,chk) => `<li class="${chk?"done":""}"><input type="checkbox" data-n="${esc(i.name)}" ${chk?"checked":""}><div style="flex:1"><div class="nm"><b>${esc(i.name)}</b></div></div></li>`;
+  body.innerHTML = (list.length
+      ? `<div class="card shop"><ul>${list.map(i=>item(i,false)).join("")}</ul></div>`
+      : `<div class="empty">Всё куплено 🎉</div>`)
+    + (bought.length ? `<details class="card shop" style="margin-top:14px"><summary class="note" style="cursor:pointer">Куплено: ${bought.length}. Сняла галочку по ошибке? Верни отсюда</summary><ul style="margin-top:8px">${bought.map(i=>item(i,true)).join("")}</ul></details>` : "");
+  body.querySelectorAll("input").forEach(c=>c.onchange=()=>setBought(c.dataset.n, c.checked));
+}
+document.getElementById("reset").onclick=()=>{ Object.keys(done).forEach(n=>setBought(n,false)); };
+
+/* ---- Меню (копилка блюд) ---- */
+function renderBook(){
+  const q = document.getElementById("qb").value.trim().toLowerCase();
+  document.getElementById("c-book").textContent = RECIPES.length || "";
+  const body = document.getElementById("book-body");
+  if(!RECIPES.length){ body.innerHTML=`<div class="empty">Тут будут копиться все блюда, которые мы готовим.</div>`; return; }
+  const list = RECIPES.filter(r => !q || r.name.toLowerCase().includes(q) || [...r.ingredients,...(r.sauce||[]),...(r.side||[])].some(i=>i[0].toLowerCase().includes(q)));
+  const ing = arr => `<ul>${arr.map(([n,qq,u])=>`<li>${esc(n)}${qq!==""&&qq!=null?" — "+esc(qq)+" "+esc(u||""):""}</li>`).join("")}</ul>`;
+  body.innerHTML = `<div class="grid">` + list.map(r => {
+    const cooked = MENU.filter(m=>m.dish===r.name).map(m=>m.date).sort();
+    return `<div class="card recipe"><h3>${esc(r.name)}</h3>
+      <div class="note">${[r.type, r.time&&"⏱ "+r.time, r.portions&&"🍽 "+r.portions+" порц.", cooked.length&&("готовили "+cooked.length+" раз, последний — "+fmt(cooked[cooked.length-1]))].filter(Boolean).map(esc).join(" · ")}</div>
+      <details><summary>Ингредиенты</summary>${ing(r.ingredients)}${r.sauce?`<div class="mt">Соус и маринад</div>${ing(r.sauce)}`:""}${r.side?`<div class="mt">Салат к подаче</div>${ing(r.side)}`:""}</details>
+      ${r.nutrition?`<div class="note" style="margin-top:6px">На порцию: ${r.nutrition.kcal} ккал · Б ${r.nutrition.p} · Ж ${r.nutrition.f} · У ${r.nutrition.c} · клетчатка ${r.nutrition.fiber} г</div>`:""}
+      ${r.steps?`<details><summary>Как готовить</summary><ol>${r.steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></details>`:""}
+      ${r.tips?`<details><summary>💡 Можно улучшить</summary><ul>${r.tips.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></details>`:""}
+    </div>`; }).join("") + `</div>` + (list.length?"":`<div class="empty">Ничего не нашлось</div>`);
+}
+document.getElementById("qb").oninput = renderBook;
+
+/* ---- Питание ---- */
+const NUTR = [["kcal","Калории","ккал"],["p","Белки","г"],["f","Жиры","г"],["c","Углеводы","г"],["fiber","Клетчатка","г"]];
+function renderNutr(){
+  const body = document.getElementById("nutr-body");
+  if(!menuDates.length){ body.innerHTML=`<div class="empty">Появится, когда в плане будут блюда.</div>`; return; }
+  const sumDay = day => { const t={kcal:0,p:0,f:0,c:0,fiber:0}, dishes=[], missing=[];
+    MENU.filter(m=>m.date===day).forEach(m=>{ const r=RECIPES.find(r=>r.name===m.dish); if(r&&r.type==="Десерт") return; dishes.push(m.dish);
+      if(r&&r.nutrition) NUTR.forEach(([k])=>t[k]+=r.nutrition[k]||0); else missing.push(m.dish); });
+    return {t,dishes,missing}; };
+  const bar = (v,k) => { const pct=Math.round(v/TARGETS[k]*100); const col = pct>=90&&pct<=115?"var(--ok)":(pct>115?"var(--accent)":"var(--warn)");
+    return `<div class="nb"><div style="width:${Math.min(pct,100)}%;background:${col}"></div></div><div class="note">${Math.round(v)} ${k==="kcal"?"":"г"} · ${pct}%</div>`; };
+  const days = menuDates.map(d=>({d,...sumDay(d)}));
+  const avg={}; NUTR.forEach(([k])=>avg[k]=days.reduce((a,x)=>a+x.t[k],0)/days.length);
+  const share = k => ({p:avg.p*4,f:avg.f*9,c:avg.c*4})[k]/(avg.kcal||1)*100;
+  const hints=[];
+  if(share("p")<15) hints.push(`Белок даёт ${Math.round(share("p"))}% калорий основного блюда, маловато (хорошо от 20%).`);
+  const fib = avg.fiber/(avg.kcal||1)*1000;
+  if(fib<14) hints.push(`Клетчатки ${fib.toFixed(1)} г на 1000 ккал, ниже нормы (14 г). Остальная еда за день может это закрыть: овощи, фрукты, цельные крупы.`);
+  if(share("f")>35) hints.push(`Жиры дают ${Math.round(share("f"))}% калорий, это многовато (норма 20–35%).`);
+  body.innerHTML = `<p class="note" style="margin:0 0 14px">Это только основное блюдо дня, на одного человека. Остальная еда (вареники, доедание и т.п.) сюда не входит, поэтому проценты от нормы показывают, какую часть дня закрывает основное блюдо. Подсказки смотрят на баланс блюда, а не на недобор. Цифры примерные. Норма сейчас ориентировочная: ${TARGETS.kcal} ккал, белок ${TARGETS.p} г, жиры ${TARGETS.f} г, углеводы ${TARGETS.c} г, клетчатка ${TARGETS.fiber} г.</p>
+   <h2 style="font-size:18px;margin:0 0 10px">Сводка по месяцам</h2>
+   <div class="grid" style="margin-bottom:16px">${[...new Set(days.map(x=>x.d.slice(0,7)))].map(mo=>{ const md=days.filter(x=>x.d.startsWith(mo)); const a={}; NUTR.forEach(([k])=>a[k]=md.reduce((s,x)=>s+x.t[k],0)/md.length);
+     const [y,m]=mo.split("-"); const mname=["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"][+m-1];
+     return `<div class="card"><h3>${mname} ${y} <small>${md.length} дн. в плане</small></h3><div class="note" style="margin-bottom:8px">В среднем за день</div><div class="ngrid">${NUTR.map(([k,l])=>`<div><b>${l}</b>${bar(a[k],k)}</div>`).join("")}</div></div>`; }).join("")}</div>
+   ${hints.length?`<div class="card" style="margin-bottom:16px"><h3>💡 Что подтянуть</h3><ul style="margin:0;padding-left:18px">${hints.map(h=>`<li>${esc(h)}</li>`).join("")}</ul></div>`:""}
+   <h2 style="font-size:18px;margin:0 0 10px">По дням</h2>
+   <div class="grid">${days.map(x=>`<div class="card"><h3>${fmt(x.d)} <small>${WD[d(x.d).getDay()]}</small></h3><div class="note" style="margin-bottom:8px">${x.dishes.map(esc).join(", ")}</div>
+     <div class="ngrid">${NUTR.map(([k,l])=>`<div><b>${l}</b>${bar(x.t[k],k)}</div>`).join("")}</div>${x.missing.length?`<div class="note">Без данных: ${x.missing.map(esc).join(", ")}</div>`:""}</div>`).join("")}</div>`;
+}
+
+renderHome(); renderMenu(); renderBook(); renderNutr(); renderShop();
+</script>
+</body>
+</html>
