@@ -246,7 +246,8 @@ def _recipe_needs(conn, recipe_id: int, factor: float) -> dict[int, dict]:
     return needs
 
 
-def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | None = None) -> dict:
+def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | None = None,
+                split: dict | None = None) -> dict:
     """Отмечает план как приготовленный и списывает ингредиенты (count/weight; presence не списывается).
     Остаток не уходит ниже 0; если не хватило или единицы не сравнимы — confidence='check'."""
     plan = conn.execute("SELECT * FROM plan WHERE id=?", (plan_id,)).fetchone()
@@ -281,7 +282,39 @@ def mark_cooked(conn, plan_id: int, created_by: str | None = None, date_: str | 
     for pid in {l[0] for l in lines} | to_check:
         recompute_stock(conn, pid, confidence="check" if pid in to_check else None)
     conn.execute("UPDATE plan SET status='cooked' WHERE id=?", (plan_id,))
-    return {"event_id": eid, "recipe": recipe["name"], "deducted": deducted, "not_deducted": skipped}
+    intake = _auto_intake(conn, plan, recipe, eid, split)
+    return {"event_id": eid, "recipe": recipe["name"], "deducted": deducted, "not_deducted": skipped,
+            "intake": intake}
+
+
+def _auto_intake(conn, plan, recipe, event_id: int, split: dict | None) -> list[dict]:
+    """Записывает съеденное каждому человеку. split = {person_id или имя: порций}; по умолчанию поровну."""
+    people = conn.execute("SELECT * FROM people ORDER BY id").fetchall()
+    if not people:
+        return []
+    total = plan["servings"] or recipe["servings"] or 1
+    if split:
+        by_key = {}
+        for k, v in split.items():
+            p = next((x for x in people if str(x["id"]) == str(k) or norm_name(x["name"]) == norm_name(str(k))), None)
+            if p is None:
+                raise NotFound(f"Нет человека: {k}")
+            by_key[p["id"]] = float(v or 0)
+    else:
+        by_key = {p["id"]: total / len(people) for p in people}
+    out = []
+    names = {p["id"]: p["name"] for p in people}
+    for pid, serv in by_key.items():
+        if serv <= 0:
+            continue
+        k = lambda col: None if recipe[col] is None else round(recipe[col] * serv, 1)  # noqa: E731
+        conn.execute(
+            "INSERT INTO intake(person_id, date, what, plan_id, event_id, servings, kcal, protein, fat, carbs, fiber)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, plan["date"], recipe["name"], plan["id"], event_id, serv, k("kcal_portion"), k("protein_portion"),
+             k("fat_portion"), k("carbs_portion"), k("fiber_portion")))
+        out.append({"person": names[pid], "servings": fmt_qty(serv), "kcal": k("kcal_portion")})
+    return out
 
 
 def undo_event(conn, event_id: int) -> dict:
@@ -291,6 +324,7 @@ def undo_event(conn, event_id: int) -> dict:
     if ev["undone_at"]:
         raise ValueError("Событие уже отменено")
     conn.execute("UPDATE events SET undone_at=datetime('now') WHERE id=?", (event_id,))
+    conn.execute("DELETE FROM intake WHERE event_id=?", (event_id,))
     pids = [r["product_id"] for r in conn.execute("SELECT DISTINCT product_id FROM event_lines WHERE event_id=?", (event_id,))]
     for pid in pids:
         recompute_stock(conn, pid)
@@ -473,7 +507,8 @@ def remove_plan(conn, plan_id: int) -> dict:
     return {"removed": plan_id}
 
 
-def cook_by_date(conn, date_: str, recipe: str, servings: float | None = None, created_by: str | None = None) -> dict:
+def cook_by_date(conn, date_: str, recipe: str, servings: float | None = None, created_by: str | None = None,
+                 split: dict | None = None) -> dict:
     r = recipe_by_name(conn, recipe)
     p = conn.execute("SELECT * FROM plan WHERE date=? AND recipe_id=? AND status<>'cooked' ORDER BY id LIMIT 1",
                      (date_, r["id"])).fetchone()
@@ -483,7 +518,34 @@ def cook_by_date(conn, date_: str, recipe: str, servings: float | None = None, c
         pid = p["id"]
         if servings:
             conn.execute("UPDATE plan SET servings=? WHERE id=?", (servings, pid))
-    return mark_cooked(conn, pid, created_by)
+    return mark_cooked(conn, pid, created_by, split=split)
+
+
+def skip_plan(conn, plan_id: int, skipped: bool = True) -> dict:
+    p = conn.execute("SELECT status FROM plan WHERE id=?", (plan_id,)).fetchone()
+    if not p:
+        raise NotFound(f"Нет плана {plan_id}")
+    if p["status"] == "cooked":
+        raise ValueError("Блюдо уже приготовлено — сначала отмени готовку")
+    conn.execute("UPDATE plan SET status=? WHERE id=?", ("skipped" if skipped else "planned", plan_id))
+    return {"plan_id": plan_id, "status": "skipped" if skipped else "planned"}
+
+
+def move_plan(conn, plan_id: int, new_date: str) -> dict:
+    p = conn.execute("SELECT status FROM plan WHERE id=?", (plan_id,)).fetchone()
+    if not p:
+        raise NotFound(f"Нет плана {plan_id}")
+    if p["status"] == "cooked":
+        raise ValueError("Приготовленное блюдо не переносится")
+    date.fromisoformat(new_date)
+    conn.execute("UPDATE plan SET date=?, status='planned' WHERE id=?", (new_date, plan_id))
+    return {"plan_id": plan_id, "date": new_date}
+
+
+def cooked_event_for_plan(conn, plan_id: int) -> int | None:
+    r = conn.execute("SELECT id FROM events WHERE plan_id=? AND type='cooked' AND undone_at IS NULL"
+                     " ORDER BY id DESC LIMIT 1", (plan_id,)).fetchone()
+    return r["id"] if r else None
 
 
 # ---------------------------------------------------------------- список покупок

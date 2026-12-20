@@ -105,10 +105,12 @@ def set_plan(date: str, recipe: str, servings: float | None = None, meal: str | 
 
 
 @mcp.tool()
-def mark_cooked(date: str, recipe: str, servings: float | None = None) -> Any:
-    """Отметить, что блюдо приготовлено: списывает ингредиенты из запасов (не ниже 0, presence не трогает).
-    Что не удалось списать — в not_deducted, такие продукты помечаются check. Отмена — undo_event(event_id)."""
-    return _run(domain.cook_by_date, date, recipe, servings, created_by="mcp")
+def mark_cooked(date: str, recipe: str, servings: float | None = None, split: dict | None = None) -> Any:
+    """Отметить, что блюдо приготовлено: списывает ингредиенты из запасов (не ниже 0, presence не трогает)
+    и записывает КБЖУ в питание каждому человеку (по умолчанию порции делятся поровну;
+    split = {"Денис": 1.5, "Второй": 0.5} — кто сколько порций съел). Что не удалось списать — в not_deducted,
+    такие продукты помечаются check. Отмена (и списания, и записи питания) — undo_event(event_id)."""
+    return _run(domain.cook_by_date, date, recipe, servings, created_by="mcp", split=split)
 
 
 @mcp.tool()

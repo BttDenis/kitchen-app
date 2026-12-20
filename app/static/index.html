@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Кухня</title>
+<meta name="theme-color" content="#f7f4ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1a18" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Кухня">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/static/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/app.css?v=4">
+</head>
+<body>
+<header>
+  <h1>🍳 Кухня</h1>
+  <div class="sub" id="sub">Запасы, план, покупки и питание</div>
+</header>
+<nav><div class="in" role="tablist">
+  <button data-tab="home" role="tab"><span class="ic" aria-hidden="true">🏠</span><span class="lb">Дома</span><span class="count" id="c-home"></span></button>
+  <button data-tab="plan" role="tab"><span class="ic" aria-hidden="true">📅</span><span class="lb">План</span><span class="count" id="c-plan"></span></button>
+  <button data-tab="book" role="tab"><span class="ic" aria-hidden="true">📖</span><span class="lb">Меню</span><span class="count" id="c-book"></span></button>
+  <button data-tab="shop" role="tab"><span class="ic" aria-hidden="true">🛒</span><span class="lb">Покупки</span><span class="count" id="c-shop"></span></button>
+  <button data-tab="nutr" role="tab"><span class="ic" aria-hidden="true">📊</span><span class="lb">Питание</span></button>
+</div></nav>
+<main>
+  <section id="home"></section>
+  <section id="plan"></section>
+  <section id="book"></section>
+  <section id="shop"></section>
+  <section id="nutr"></section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>
+<script src="/static/app.js?v=4"></script>
+</body>
+</html>

@@ -1,0 +1,453 @@
+"use strict";
+/* Кухня — веб-приложение. Ванильный JS, без сборки. Данные — /api (FastAPI). */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const MONTHS_NOM = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const WD = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const MEAL_ORDER = ["Завтрак", "", "Днём", "Обед", "Перекус", "Ужин", "Десерт"];
+const MEALS = ["", "Завтрак", "Обед", "Днём", "Перекус", "Ужин", "Десерт"];
+const NUTR = [["kcal", "Калории", "ккал"], ["p", "Белки", "г"], ["f", "Жиры", "г"], ["c", "Углеводы", "г"], ["fiber", "Клетчатка", "г"]];
+
+const pd = s => new Date(s + "T00:00:00");
+const iso = dt => dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
+const addDays = (s, n) => { const x = pd(s); x.setDate(x.getDate() + n); return iso(x); };
+const today = () => iso(new Date());
+const fmt = s => { const x = pd(s); return x.getDate() + " " + MONTHS[x.getMonth()]; };
+const fmtDay = s => WD[pd(s).getDay()] + ", " + fmt(s);
+const num = v => v == null || v === "" ? "" : isNaN(+v) ? String(v) : (Number.isInteger(+v) ? String(+v) : String(Math.round(+v * 10) / 10));
+
+const S = { cats: [], icons: {}, stock: [], plan: [], recipes: [], shop: null, people: [], person: null,
+  nutrDate: today(), homeCat: "Все", homeQ: "", bookQ: "", shopDays: 7 };
+
+/* ---------------- сеть, тосты, диалоги ---------------- */
+async function api(method, path, body) {
+  const r = await fetch("/api" + path, {
+    method, credentials: "same-origin",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await r.json(); } catch (e) { /* пусто */ }
+  if (!r.ok) {
+    const msg = (data && (data.detail?.[0]?.msg || data.detail)) || ("Ошибка " + r.status);
+    toast(typeof msg === "string" ? msg : "Ошибка запроса");
+    throw new Error(msg);
+  }
+  return data;
+}
+
+let toastTimer;
+function toast(msg, undo) {
+  const t = $("#toast");
+  t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button type="button">Отменить</button>` : "");
+  if (undo) $("button", t).onclick = async () => { t.classList.remove("on"); await undo(); };
+  t.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("on"), undo ? 7000 : 3500);
+}
+
+/** Диалог-форма. html — содержимое; resolve(FormData | null). */
+function dialog(html, { ok = "Сохранить", extra = "" } = {}) {
+  const dlg = $("#dlg"), form = $("#dlg-form");
+  form.innerHTML = html + `<div class="acts">${extra}<button class="btn" value="cancel" formnovalidate>Отмена</button>
+    <button class="btn pri" value="ok">${esc(ok)}</button></div>`;
+  return new Promise(res => {
+    dlg.onclose = () => res(dlg.returnValue === "ok" ? new FormData(form) : (dlg.returnValue || null));
+    dlg.returnValue = "";
+    dlg.showModal();
+    const first = $("input:not([type=hidden]),select", form);
+    if (first && matchMedia("(hover:hover)").matches) first.focus();
+  });
+}
+
+async function undoEvent(id, after) {
+  await api("POST", `/events/${id}/undo`);
+  toast("Отменено");
+  await after();
+}
+
+/* ---------------- вкладки ---------------- */
+const LOADERS = { home: loadHome, plan: loadPlan, book: loadBook, shop: loadShop, nutr: loadNutr };
+function openTab(name) {
+  if (!LOADERS[name]) name = "home";
+  $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  $$("main section").forEach(s => s.classList.toggle("on", s.id === name));
+  if (location.hash.slice(1) !== name) history.replaceState(null, "", "#" + name);
+  LOADERS[name]();
+}
+$$("nav button").forEach(b => b.onclick = () => openTab(b.dataset.tab));
+window.addEventListener("hashchange", () => openTab(location.hash.slice(1)));
+
+/* ================= ДОМА ================= */
+async function loadHome() {
+  const [cats, stock] = await Promise.all([S.cats.length ? S.cats : api("GET", "/categories"), api("GET", "/stock")]);
+  S.cats = cats; S.icons = Object.fromEntries(cats); S.stock = stock.items ?? stock;
+  renderHome();
+}
+
+function stepFor(i) {
+  if (i.unit === "г" || i.unit === "мл") return (+i.qty >= 200 ? 50 : 10);
+  return 1;
+}
+
+function renderHome() {
+  const el = $("#home");
+  const catOf = i => S.icons[i.cat] ? i.cat : "Прочее";
+  const used = new Set(S.stock.map(catOf));
+  const chips = ["Все", ...S.cats.map(c => c[0]).filter(c => used.has(c))];
+  const q = S.homeQ.trim().toLowerCase();
+  const items = S.stock.filter(i => (S.homeCat === "Все" || catOf(i) === S.homeCat) && (!q || i.name.toLowerCase().includes(q)));
+  const groups = {};
+  items.forEach(i => (groups[catOf(i)] ||= []).push(i));
+  const checkN = S.stock.filter(i => i.conf === "check").length;
+  const soonN = S.stock.filter(i => i.spoils_soon).length;
+  $("#c-home").textContent = S.stock.length || "";
+  el.innerHTML = `
+    <div class="toolbar">
+      <input type="search" id="hq" placeholder="Найти продукт…" value="${esc(S.homeQ)}" aria-label="Поиск продукта">
+      <button class="btn pri" id="add-prod">＋ Продукт</button>
+      <div class="chips">${chips.map(c => `<button class="chip ${c === S.homeCat ? "on" : ""}" data-c="${esc(c)}">${S.icons[c] || ""} ${esc(c)}</button>`).join("")}</div>
+    </div>
+    ${checkN || soonN ? `<p class="note" style="margin:0 0 10px">${soonN ? `⏳ Скоро испортится: ${soonN}. ` : ""}${checkN ? `🔎 Проверить: ${checkN} — количество может быть неточным.` : ""}</p>` : ""}
+    ${items.length ? `<div class="grid">${S.cats.map(c => c[0]).filter(c => groups[c]).map(c => `
+      <div class="card"><h3>${S.icons[c] || "📦"} ${esc(c)} <small>${groups[c].length}</small></h3>
+      ${groups[c].sort((a, b) => a.name.localeCompare(b.name, "ru")).map(rowHtml).join("")}</div>`).join("")}</div>`
+      : `<div class="empty">${S.stock.length ? "Ничего не нашлось" : "Запасов пока нет. Добавь продукт или запиши покупку."}</div>`}`;
+  const hq = $("#hq", el);
+  hq.oninput = () => { S.homeQ = hq.value; renderHome(); const n = $("#hq"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  $$(".chip", el).forEach(b => b.onclick = () => { S.homeCat = b.dataset.c; renderHome(); });
+  $("#add-prod", el).onclick = addProduct;
+  $$("[data-act]", el).forEach(b => b.onclick = () => stockAction(b.dataset.act, b.dataset.n));
+}
+
+function rowHtml(i) {
+  let tags = "";
+  if (i.spoils_soon) tags += `<span class="tag soon">${i.expires ? "до " + esc(fmt(i.expires)) : "скоро испортится"}</span>`;
+  if (i.conf === "check") tags += `<span class="tag check">проверить</span>`;
+  const n = esc(i.name);
+  const ctl = i.presence
+    ? `<span class="q">${+i.qty > 0 ? "есть" : "нет"}</span>`
+    : `<button class="btn icon sm" data-act="minus" data-n="${n}" aria-label="Меньше">−</button>
+       <span class="q">${esc(num(i.qty))} ${esc(i.unit)}</span>
+       <button class="btn icon sm" data-act="plus" data-n="${n}" aria-label="Больше">＋</button>`;
+  return `<div class="row"><div class="nm">${n}${tags}</div>
+    <div class="qty-ctl">${ctl}<button class="btn icon sm ghost" data-act="more" data-n="${n}" aria-label="Действия">⋯</button></div></div>`;
+}
+
+async function stockAction(act, name) {
+  const i = S.stock.find(x => x.name === name);
+  if (!i) return;
+  if (act === "plus" || act === "minus") {
+    const delta = (act === "plus" ? 1 : -1) * stepFor(i);
+    const r = await api("POST", "/stock/adjust", { product: name, delta: Math.max(delta, -(+i.qty)) });
+    i.qty = r.qty; renderHome();
+    toast(`${name}: ${num(r.qty)} ${r.unit}`, () => undoEvent(r.event_id, loadHome));
+    return;
+  }
+  const res = await dialog(`<h3>${esc(name)}</h3>
+    <p class="note">Сейчас: ${i.presence ? (+i.qty > 0 ? "есть" : "нет") : esc(num(i.qty) + " " + i.unit)}${i.conf === "check" ? " · надо проверить" : ""}</p>
+    <div class="form">
+      <label class="full">Сколько есть на самом деле (${esc(i.unit)})<input name="qty" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.qty))}"></label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="soon" ${i.spoils_soon ? "checked" : ""}> Скоро испортится</label>
+    </div>`, {
+    extra: `<button class="btn" value="out">Закончилось</button><button class="btn" value="waste">Выбросили</button>`,
+  });
+  if (!res || res === "cancel") return;
+  let r;
+  if (res === "out") r = await api("POST", "/stock/adjust", { product: name, qty: 0, reason: "закончилось" });
+  else if (res === "waste") r = await api("POST", "/stock/adjust", { product: name, delta: -(+i.qty), kind: "waste", reason: "выбросили" });
+  else {
+    const soon = res.get("soon") === "on";
+    if (soon !== !!i.spoils_soon) await api("POST", "/stock/spoils", { product: name, value: soon });
+    const q = res.get("qty");
+    if (q !== "" && (+q !== +i.qty || i.conf === "check")) r = await api("POST", "/stock/adjust", { product: name, qty: +q, reason: "поправлено вручную" });
+  }
+  await loadHome();
+  if (r) toast(`${name}: ${num(r.qty)} ${r.unit}`, () => undoEvent(r.event_id, loadHome));
+}
+
+async function addProduct() {
+  if (!S.cats.length) S.cats = await api("GET", "/categories");
+  const res = await dialog(`<h3>Новый продукт</h3><div class="form">
+    <label class="full">Название<input name="name" required autocomplete="off"></label>
+    <label class="full">Категория<select name="category">${S.cats.map(c => `<option ${c[0] === "Прочее" ? "selected" : ""}>${esc(c[0])}</option>`).join("")}</select></label>
+    <label>Количество<input name="qty" type="number" step="any" min="0" inputmode="decimal"></label>
+    <label>Единица<select name="unit"><option>г</option><option>мл</option><option selected>шт</option><option>пачка</option><option>банка</option></select></label>
+    <label class="full">Годен до (если важно)<input name="expires" type="date"></label></div>`, { ok: "Добавить" });
+  if (!res || typeof res === "string") return;
+  await api("POST", "/products", { name: res.get("name"), category: res.get("category"),
+    qty: res.get("qty") === "" ? null : +res.get("qty"), unit: res.get("unit"), expires: res.get("expires") || null });
+  toast("Добавлено");
+  loadHome();
+}
+
+/* ================= ПЛАН ================= */
+async function loadPlan() {
+  const [plan, recipes] = await Promise.all([api("GET", "/plan?days_back=7&days_ahead=60"), S.recipes.length ? S.recipes : api("GET", "/recipes")]);
+  S.plan = plan; S.recipes = recipes;
+  renderPlan();
+}
+
+function renderPlan() {
+  const t = today();
+  const el = $("#plan");
+  const days = [...new Set([...S.plan.map(p => p.date), t])].sort()
+    .filter(d => d >= t || S.plan.some(p => p.date === d));
+  const upcoming = S.plan.filter(p => p.status === "planned" && p.date >= t).length;
+  $("#c-plan").textContent = upcoming || "";
+  const dates = S.plan.map(p => p.date).sort();
+  $("#sub").textContent = dates.length ? `План на ${fmt(dates[0])} – ${fmt(dates[dates.length - 1])}` : "Запасы, план, покупки и питание";
+  el.innerHTML = `<div class="toolbar"><button class="btn pri" id="plan-add">＋ Блюдо в план</button>
+      <span class="note">Зелёным — есть дома, оранжевым — купить.</span></div>
+    <div class="days">${days.map(day => {
+      const meals = S.plan.filter(p => p.date === day).sort((a, b) => MEAL_ORDER.indexOf(a.meal || "") - MEAL_ORDER.indexOf(b.meal || ""));
+      return `<div class="card day ${day === t ? "today" : ""}"><div><span class="date">${esc(fmtDay(day))}</span><span class="wd">${day === t ? "сегодня" : ""}</span></div>
+        ${meals.length ? meals.map(m => mealHtml(m, t)).join("") : `<div class="note" style="margin-top:8px">Пока ничего не запланировано</div>`}</div>`;
+    }).join("")}</div>`;
+  $("#plan-add", el).onclick = () => addToPlan();
+  $$("[data-pa]", el).forEach(b => b.onclick = () => planAction(b.dataset.pa, +b.dataset.id));
+}
+
+function mealHtml(m, t) {
+  const missed = m.status === "planned" && m.date < t;
+  const cls = m.status === "cooked" ? "cooked" : m.status === "skipped" ? "skipped" : missed ? "missed" : "";
+  const status = m.status === "cooked" ? "✓ Приготовили" : m.status === "skipped" ? "Пропустили" : missed ? "Пропустили? Перенесём на другой день" : "";
+  const ings = m.ingredients || [];
+  const acts = m.status === "cooked"
+    ? (m.event_id ? `<button class="btn sm" data-pa="uncook" data-id="${m.plan_id}">Отменить готовку</button>` : "")
+    : m.status === "skipped"
+      ? `<button class="btn sm" data-pa="unskip" data-id="${m.plan_id}">Вернуть</button><button class="btn sm" data-pa="move" data-id="${m.plan_id}">Перенести</button>`
+      : `<button class="btn sm ok" data-pa="cook" data-id="${m.plan_id}">Приготовили</button>
+         ${missed ? `<button class="btn sm" data-pa="skip" data-id="${m.plan_id}">Пропустили</button>` : ""}
+         <button class="btn sm" data-pa="move" data-id="${m.plan_id}">Перенести</button>
+         <button class="btn sm ghost" data-pa="del" data-id="${m.plan_id}" aria-label="Убрать из плана">Убрать</button>`;
+  return `<div class="meal ${cls}">
+    ${status ? `<div class="status">${status}</div>` : ""}
+    ${m.meal ? `<div class="mt">${esc(m.meal)}</div>` : ""}
+    <div class="dn">${esc(m.recipe)} <span class="note">· ${esc(num(m.servings))} порц.</span></div>
+    ${ings.length ? `<details><summary class="note">Ингредиенты (${ings.length})</summary><ul>${ings.map(i =>
+      `<li class="${i.buy ? "buy" : i.have ? "have" : ""}">${esc(i.name)}${i.qty ? " — " + esc(i.qty) + " " + esc(i.unit || "") : ""}${i.buy ? " 🛒" : ""}</li>`).join("")}</ul></details>` : ""}
+    ${m.note ? `<div class="note">${esc(m.note)}</div>` : ""}
+    <div class="acts" style="margin-top:8px">${acts}</div></div>`;
+}
+
+async function planAction(act, id) {
+  const m = S.plan.find(p => p.plan_id === id);
+  if (act === "cook") return cookDialog(m);
+  if (act === "uncook") { await undoEvent(m.event_id, loadPlan); return; }
+  if (act === "skip" || act === "unskip") {
+    await api("POST", `/plan/${id}/skip`, { skipped: act === "skip" });
+    await loadPlan();
+    if (act === "skip") toast("Отмечено как пропущенное", async () => { await api("POST", `/plan/${id}/skip`, { skipped: false }); loadPlan(); });
+    return;
+  }
+  if (act === "move") {
+    const res = await dialog(`<h3>Перенести «${esc(m.recipe)}»</h3><div class="form">
+      <label class="full">На дату<input type="date" name="date" required value="${esc(m.date < today() ? today() : addDays(m.date, 1))}"></label></div>`, { ok: "Перенести" });
+    if (!res || typeof res === "string") return;
+    const old = m.date;
+    await api("POST", `/plan/${id}/move`, { date: res.get("date") });
+    await loadPlan();
+    toast(`Перенесено на ${fmtDay(res.get("date"))}`, async () => { await api("POST", `/plan/${id}/move`, { date: old }); loadPlan(); });
+    return;
+  }
+  if (act === "del") {
+    await api("DELETE", `/plan/${id}`);
+    await loadPlan();
+    toast("Убрано из плана", async () => { await api("POST", "/plan", { date: m.date, recipe: m.recipe, servings: m.servings, meal: m.meal || null }); loadPlan(); });
+  }
+}
+
+async function cookDialog(m) {
+  if (!S.people.length) S.people = await api("GET", "/people");
+  const per = S.people.length ? Math.round(m.servings / S.people.length * 10) / 10 : 0;
+  const res = await dialog(`<h3>Приготовили «${esc(m.recipe)}»</h3>
+    <p class="note">Продукты спишутся из запасов, а КБЖУ запишется в питание. Всё можно отменить.</p>
+    <div class="form">${S.people.map(p => `<label>${esc(p.name)} съел(а), порций<input type="number" name="p${p.id}" step="0.5" min="0" inputmode="decimal" value="${per}"></label>`).join("")}
+    <label class="full">Всего приготовили порций<input type="number" name="servings" step="0.5" min="0.5" inputmode="decimal" value="${esc(num(m.servings))}"></label></div>`, { ok: "Приготовили" });
+  if (!res || typeof res === "string") return;
+  const split = {};
+  S.people.forEach(p => { split[p.id] = +(res.get("p" + p.id) || 0); });
+  const r = await api("POST", `/plan/${m.plan_id}/cook`, { split, servings: +res.get("servings") || null });
+  await loadPlan();
+  const nd = r.not_deducted?.length ? ` · не списано: ${r.not_deducted.length}` : "";
+  toast(`Приготовлено. Списано: ${r.deducted.length}${nd}`, () => undoEvent(r.event_id, loadPlan));
+}
+
+async function addToPlan(recipe) {
+  if (!S.recipes.length) S.recipes = await api("GET", "/recipes");
+  const res = await dialog(`<h3>Блюдо в план</h3><div class="form">
+    <label class="full">Блюдо<select name="recipe" required>${S.recipes.map(r => `<option ${r.name === recipe ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+    <label>Дата<input type="date" name="date" required value="${today()}"></label>
+    <label>Приём пищи<select name="meal">${MEALS.map(x => `<option value="${esc(x)}">${esc(x || "—")}</option>`).join("")}</select></label>
+    <label class="full">Порций (пусто — как в рецепте)<input type="number" name="servings" step="0.5" min="0.5" inputmode="decimal"></label></div>`, { ok: "Добавить" });
+  if (!res || typeof res === "string") return;
+  await api("POST", "/plan", { date: res.get("date"), recipe: res.get("recipe"), meal: res.get("meal") || null,
+    servings: res.get("servings") ? +res.get("servings") : null });
+  toast("Добавлено в план на " + fmtDay(res.get("date")));
+  openTab("plan");
+}
+
+/* ================= МЕНЮ ================= */
+async function loadBook() {
+  S.recipes = await api("GET", "/recipes");
+  renderBook();
+}
+
+function renderBook() {
+  const el = $("#book");
+  const q = S.bookQ.trim().toLowerCase();
+  $("#c-book").textContent = S.recipes.length || "";
+  const list = S.recipes.filter(r => !q || r.name.toLowerCase().includes(q) || r.ingredients.some(i => i.name.toLowerCase().includes(q)));
+  const ing = arr => `<ul>${arr.map(i => `<li>${esc(i.name)}${i.qty ? " — " + esc(i.qty) + " " + esc(i.unit || "") : ""}</li>`).join("")}</ul>`;
+  const SECT = { sauce: "Соус и маринад", side: "К подаче" };
+  el.innerHTML = `<div class="toolbar"><input type="search" id="bq" placeholder="Найти блюдо или ингредиент…" value="${esc(S.bookQ)}" aria-label="Поиск блюда"></div>
+    ${list.length ? `<div class="grid">${list.map(r => {
+      const main = r.ingredients.filter(i => i.section === "main"), n = r.per_portion || {};
+      const meta = [r.type, r.time && "⏱ " + r.time, r.portions && "🍽 " + r.portions + " порц.",
+        r.cooked?.length && `готовили ${r.cooked.length} раз, последний — ${fmt(r.cooked[r.cooked.length - 1])}`].filter(Boolean);
+      return `<div class="card recipe"><h3>${esc(r.name)}</h3>
+        <div class="note">${meta.map(esc).join(" · ")}</div>
+        ${n.kcal != null ? `<div class="note" style="margin-top:4px">На порцию: ${num(n.kcal)} ккал · Б ${num(n.p)} · Ж ${num(n.f)} · У ${num(n.c)}${n.fiber != null ? " · клетчатка " + num(n.fiber) + " г" : ""}</div>` : ""}
+        <details><summary>Ингредиенты</summary>${ing(main)}${Object.entries(SECT).map(([k, t]) => {
+          const a = r.ingredients.filter(i => i.section === k); return a.length ? `<div class="mt">${t}</div>${ing(a)}` : ""; }).join("")}</details>
+        ${r.steps?.length ? `<details><summary>Как готовить</summary><ol>${r.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol></details>` : ""}
+        <div class="acts" style="margin-top:10px"><button class="btn sm" data-plan="${esc(r.name)}">📅 В план</button></div></div>`;
+    }).join("")}</div>` : `<div class="empty">Ничего не нашлось</div>`}`;
+  const bq = $("#bq", el);
+  bq.oninput = () => { S.bookQ = bq.value; renderBook(); const n = $("#bq"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  $$("[data-plan]", el).forEach(b => b.onclick = () => addToPlan(b.dataset.plan));
+}
+
+/* ================= ПОКУПКИ ================= */
+async function loadShop() {
+  S.shop = await api("GET", `/shopping?days=${S.shopDays}`);
+  renderShop();
+}
+
+function renderShop() {
+  const el = $("#shop"), sh = S.shop;
+  const items = sh.items.map(i => ({ ...i, key: "i:" + i.name })).concat(sh.extra.map(x => ({ ...x, key: "x:" + x.id, extra: true })));
+  const todo = items.filter(i => !i.checked), done = items.filter(i => i.checked);
+  $("#c-shop").textContent = todo.length || "";
+  const amount = i => i.qty != null && i.qty !== "" ? `${esc(num(i.qty))} ${esc(i.unit || "")}` : (i.need ? esc(i.need) : "");
+  const li = i => `<li class="${i.checked ? "done" : ""}"><label><input type="checkbox" data-k="${esc(i.key)}" ${i.checked ? "checked" : ""}>
+      <div style="flex:1;min-width:0"><div class="nm"><b>${esc(i.name)}</b>${amount(i) ? ` <span class="q">— ${amount(i)}</span>` : ""}${i.note ? ` <span class="tag out">${esc(i.note)}</span>` : ""}</div>
+      ${i.for?.length ? `<div class="for">${i.for.map(f => esc(fmt(f.slice(0, 10)) + " · " + f.slice(11))).join("; ")}</div>` : i.extra ? `<div class="for">добавлено вручную</div>` : ""}</div></label>
+      ${i.extra ? `<button class="btn icon sm ghost" data-del="${i.id}" aria-label="Удалить">✕</button>` : ""}</li>`;
+  el.innerHTML = `<div class="toolbar"><div class="chips" style="width:auto">${[3, 7, 14].map(d => `<button class="chip ${d === S.shopDays ? "on" : ""}" data-d="${d}">на ${d} дн.</button>`).join("")}</div>
+      <span class="note">${esc(fmt(sh.from))} – ${esc(fmt(sh.to))}</span></div>
+    <form id="extra-form" class="toolbar" autocomplete="off"><input name="name" placeholder="Добавить в список…" required style="flex:1;min-width:160px" aria-label="Что купить">
+      <input name="qty" placeholder="сколько" style="width:110px" aria-label="Сколько"><button class="btn pri">＋</button></form>
+    ${todo.length ? `<div class="card shop"><ul>${todo.map(li).join("")}</ul></div>` : `<div class="empty">Всё куплено 🎉</div>`}
+    ${done.length ? `<details class="card shop" style="margin-top:12px"><summary class="note" style="cursor:pointer;min-height:36px">Куплено: ${done.length} — сняла галочку по ошибке? Верни отсюда</summary><ul style="margin-top:8px">${done.map(li).join("")}</ul></details>` : ""}
+    <p class="note">Список = ингредиенты плана на выбранные дни минус то, что есть дома, плюс добавленное вручную. Галочки хранятся на сервере и видны на всех устройствах.</p>`;
+  $$("[data-d]", el).forEach(b => b.onclick = () => { S.shopDays = +b.dataset.d; loadShop(); });
+  $$("input[data-k]", el).forEach(c => c.onchange = async () => {
+    const [kind, ...rest] = c.dataset.k.split(":"), key = rest.join(":");
+    if (kind === "i") await api("POST", "/shopping/check", { name: key, checked: c.checked });
+    else await api("POST", `/shopping/extra/${key}`, { checked: c.checked });
+    const it = items.find(x => x.key === c.dataset.k);
+    (it.extra ? sh.extra.find(x => "x:" + x.id === it.key) : sh.items.find(x => x.name === key)).checked = c.checked;
+    renderShop();
+  });
+  $$("[data-del]", el).forEach(b => b.onclick = async () => { await api("DELETE", `/shopping/extra/${b.dataset.del}`); loadShop(); });
+  $("#extra-form", el).onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    await api("POST", "/shopping/extra", { name: f.get("name"), qty: f.get("qty") || null });
+    loadShop();
+  };
+}
+
+/* ================= ПИТАНИЕ ================= */
+async function loadNutr() {
+  S.people = await api("GET", "/people");
+  if (!S.people.length) { $("#nutr").innerHTML = `<div class="empty">Нет людей</div>`; return; }
+  if (!S.person || !S.people.some(p => p.id === S.person)) S.person = S.people[0].id;
+  const p = S.people.find(x => x.id === S.person);
+  const d = S.nutrDate, mStart = d.slice(0, 8) + "01";
+  const mEnd = iso(new Date(pd(mStart).getFullYear(), pd(mStart).getMonth() + 1, 0));
+  const rows = await api("GET", `/nutrition/${p.id}?from=${mStart}&to=${mEnd}`);
+  renderNutr(p, rows);
+}
+
+function bar(v, target, unit) {
+  if (!target) return `<div class="note">${num(v)} ${unit}</div>`;
+  const pct = Math.round(v / target * 100);
+  const col = pct >= 90 && pct <= 115 ? "var(--ok)" : (pct > 115 ? "var(--accent)" : "var(--warn)");
+  return `<div class="nb" role="img" aria-label="${pct}%"><div style="width:${Math.min(pct, 100)}%;background:${col}"></div></div>
+    <div class="note">${num(v)} / ${num(target)} ${unit} · ${pct}%</div>`;
+}
+
+function renderNutr(p, rows) {
+  const el = $("#nutr"), d = S.nutrDate;
+  const sum = list => { const t = { kcal: 0, p: 0, f: 0, c: 0, fiber: 0 }; list.forEach(r => NUTR.forEach(([k]) => t[k] += +r[k] || 0)); return t; };
+  const dayRows = rows.filter(r => r.date === d), day = sum(dayRows);
+  const byDay = {}; rows.forEach(r => (byDay[r.date] ||= []).push(r));
+  const nDays = Object.keys(byDay).length;
+  const avg = sum(rows); NUTR.forEach(([k]) => avg[k] = nDays ? avg[k] / nDays : 0);
+  const pdm = pd(d);
+  el.innerHTML = `
+    <div class="toolbar"><div class="chips" style="width:auto">${S.people.map(x => `<button class="chip ${x.id === p.id ? "on" : ""}" data-pp="${x.id}">${esc(x.name)}</button>`).join("")}</div>
+      <button class="btn sm" id="edit-person">✏️ Имя и цели</button></div>
+    <div class="card">
+      <h3><button class="btn icon sm ghost" id="d-prev" aria-label="Предыдущий день">‹</button>
+        <span>${esc(fmtDay(d))}${d === today() ? " · сегодня" : ""}</span>
+        <button class="btn icon sm ghost" id="d-next" aria-label="Следующий день">›</button></h3>
+      <div class="ngrid">${NUTR.map(([k, l, u]) => `<div><b>${l}</b>${bar(day[k], p[k], u)}</div>`).join("")}</div>
+      <div style="margin-top:10px">${dayRows.length ? dayRows.map(r => `<div class="intake"><div class="nm">${esc(r.what)}${r.servings ? ` <span class="note">· ${esc(r.servings)} порц.</span>` : ""}${r.auto ? ` <span class="tag ok">из плана</span>` : ""}
+          <div class="note">${r.kcal != null ? num(r.kcal) + " ккал · Б " + num(r.p) + " · Ж " + num(r.f) + " · У " + num(r.c) : "без КБЖУ"}</div></div>
+          <button class="btn icon sm ghost" data-di="${r.id}" aria-label="Удалить">✕</button></div>`).join("") : `<div class="note">За этот день ничего не записано. Блюда из плана добавляются сами, когда нажимаешь «Приготовили».</div>`}</div>
+      <div class="acts" style="margin-top:10px"><button class="btn sm pri" id="add-intake">＋ Что ещё съел(а)</button></div>
+    </div>
+    <h2>${MONTHS_NOM[pdm.getMonth()]} ${pdm.getFullYear()} <span class="note">· в среднем за день, ${nDays} дн. с записями</span></h2>
+    ${nDays ? `<div class="card"><div class="ngrid">${NUTR.map(([k, l, u]) => `<div><b>${l}</b>${bar(avg[k], p[k], u)}</div>`).join("")}</div></div>
+      <div class="grid" style="margin-top:12px">${Object.keys(byDay).sort().reverse().map(x => { const t = sum(byDay[x]);
+        return `<button class="card" data-day="${x}" style="text-align:left;font:inherit;color:inherit;cursor:pointer"><b>${esc(fmtDay(x))}</b>
+          <div class="note">${num(t.kcal)} ккал · Б ${num(t.p)} · Ж ${num(t.f)} · У ${num(t.c)} · клетч. ${num(t.fiber)}</div></button>`; }).join("")}</div>`
+      : `<div class="empty">В этом месяце записей пока нет</div>`}`;
+  $$("[data-pp]", el).forEach(b => b.onclick = () => { S.person = +b.dataset.pp; loadNutr(); });
+  $("#d-prev", el).onclick = () => { S.nutrDate = addDays(d, -1); loadNutr(); };
+  $("#d-next", el).onclick = () => { S.nutrDate = addDays(d, 1); loadNutr(); };
+  $$("[data-day]", el).forEach(b => b.onclick = () => { S.nutrDate = b.dataset.day; loadNutr(); });
+  $$("[data-di]", el).forEach(b => b.onclick = async () => { await api("DELETE", `/intake/${b.dataset.di}`); toast("Удалено"); loadNutr(); });
+  $("#edit-person", el).onclick = () => editPerson(p);
+  $("#add-intake", el).onclick = () => addIntake(p);
+}
+
+async function editPerson(p) {
+  const res = await dialog(`<h3>Имя и цели на день</h3><div class="form">
+    <label class="full">Имя<input name="name" required value="${esc(p.name)}"></label>
+    ${NUTR.map(([k, l, u]) => `<label>${l}, ${u}<input name="${k}" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(p[k]))}"></label>`).join("")}</div>`);
+  if (!res || typeof res === "string") return;
+  const body = { name: res.get("name") };
+  NUTR.forEach(([k]) => body[k] = res.get(k) === "" ? null : +res.get(k));
+  await api("PUT", `/people/${p.id}`, body);
+  toast("Сохранено");
+  loadNutr();
+}
+
+async function addIntake(p) {
+  const res = await dialog(`<h3>${esc(p.name)}: что съел(а)</h3><div class="form">
+    <label class="full">Что<input name="what" required autocomplete="off" placeholder="Например: яблоко, вареники"></label>
+    <label class="full">Дата<input name="date" type="date" required value="${esc(S.nutrDate)}"></label>
+    ${NUTR.map(([k, l, u]) => `<label>${l}, ${u}<input name="${k}" type="number" step="any" min="0" inputmode="decimal"></label>`).join("")}</div>`, { ok: "Записать" });
+  if (!res || typeof res === "string") return;
+  const body = { person_id: p.id, date: res.get("date"), what: res.get("what") };
+  NUTR.forEach(([k]) => body[k] = res.get(k) === "" ? null : +res.get(k));
+  await api("POST", "/intake", body);
+  S.nutrDate = body.date;
+  toast("Записано");
+  loadNutr();
+}
+
+/* ---------------- старт ---------------- */
+openTab(location.hash.slice(1) || "home");
+// счётчики на остальных вкладках
+api("GET", "/shopping?days=7").then(s => { const n = s.items.filter(i => !i.checked).length + s.extra.filter(x => !x.checked).length; $("#c-shop").textContent = n || ""; }).catch(() => {});
+api("GET", "/plan?days_back=0&days_ahead=60").then(p => { $("#c-plan").textContent = p.filter(x => x.status === "planned").length || ""; }).catch(() => {});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

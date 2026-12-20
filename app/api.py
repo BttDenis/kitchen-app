@@ -1,0 +1,383 @@
+"""REST JSON для веб-приложения. Вся логика — в domain.py; здесь только тонкие обёртки."""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+from . import db, domain
+from .units import fmt_qty, norm_name
+
+router = APIRouter(prefix="/api")
+
+CATEGORIES = [
+    ["Мясо", "🥩"], ["Птица", "🍗"], ["Рыба и морепродукты", "🐟"], ["Молочное и яйца", "🥛"], ["Сыры", "🧀"],
+    ["Колбасы и деликатесы", "🥓"], ["Овощи и зелень", "🥕"], ["Фрукты и ягоды", "🍎"],
+    ["Крупы, макароны, бобовые", "🌾"], ["Мука и выпечка", "🥖"], ["Консервы", "🥫"], ["Соусы", "🥫"],
+    ["Специи и приправы", "🧂"], ["Масла и уксусы", "🫒"], ["Орехи и сухофрукты", "🥜"], ["Сладкое", "🍫"],
+    ["Заморозка и полуфабрикаты", "❄️"], ["Напитки", "🥤"], ["Прочее", "📦"],
+]
+
+
+def call(fn, *args, **kwargs):
+    try:
+        with db.transaction() as conn:
+            return fn(conn, *args, **kwargs)
+    except domain.NotFound as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------------------------------------------------------------- запасы
+
+@router.get("/categories")
+def categories():
+    return CATEGORIES
+
+
+@router.get("/stock")
+def stock():
+    return call(domain.get_stock)
+
+
+class Adjust(BaseModel):
+    product: str
+    qty: float | None = None
+    delta: float | None = None
+    kind: str = "adjust"
+    reason: str | None = None
+
+
+@router.post("/stock/adjust")
+def stock_adjust(a: Adjust):
+    return call(domain.adjust_stock, a.product, qty=a.qty, delta=a.delta, reason=a.reason, kind=a.kind,
+                created_by="web")
+
+
+class Spoils(BaseModel):
+    product: str
+    value: bool
+
+
+@router.post("/stock/spoils")
+def stock_spoils(s: Spoils):
+    def fn(conn):
+        p = domain.product_by_name(conn, s.product)
+        domain.recompute_stock(conn, p["id"], spoils_soon=s.value)
+        if not s.value:
+            conn.execute("UPDATE stock SET expires=NULL WHERE product_id=? AND expires<=?",
+                         (p["id"], (date.today() + timedelta(days=domain.SPOILS_DAYS)).isoformat()))
+        return {"name": p["name"], "spoils_soon": s.value}
+    return call(fn)
+
+
+class NewProduct(BaseModel):
+    name: str
+    category: str | None = None
+    qty: float | None = None
+    unit: str | None = None
+    expires: str | None = None
+
+
+@router.post("/products")
+def add_product(n: NewProduct):
+    def fn(conn):
+        name = n.name.strip()
+        if not name:
+            raise ValueError("Пустое название")
+        p = domain.find_product(conn, name)
+        if p is None:
+            pid = domain.create_product(conn, name, n.unit, n.category)
+        else:
+            pid = p["id"]
+            if n.category:
+                conn.execute("UPDATE products SET category=? WHERE id=?", (n.category, pid))
+        prod = conn.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+        if n.qty is not None:
+            domain.adjust_stock(conn, prod["name"], qty=n.qty, unit=n.unit or None, reason="добавлено вручную",
+                                created_by="web")
+        else:
+            domain.recompute_stock(conn, pid)
+        if n.expires:
+            domain.recompute_stock(conn, pid, expires=n.expires)
+        return {"name": prod["name"], "created": p is None}
+    return call(fn)
+
+
+# ---------------------------------------------------------------- план
+
+def _plan_details(conn, from_: str, to: str) -> list[dict]:
+    items = domain.get_plan(conn, from_, to)
+    for it in items:
+        rid = conn.execute("SELECT recipe_id FROM plan WHERE id=?", (it["plan_id"],)).fetchone()[0]
+        r = conn.execute("SELECT * FROM recipes WHERE id=?", (rid,)).fetchone()
+        flags = {}
+        if isinstance(it.get("note"), dict):
+            flags = {norm_name(k): v for k, v in it["note"].get("flags", {}).items()}
+            it["note"] = it["note"].get("note")
+        ings = []
+        for i in conn.execute(
+            "SELECT ri.*, p.track_mode FROM recipe_ingredients ri JOIN products p ON p.id=ri.product_id"
+            " WHERE recipe_id=? ORDER BY position", (rid,)):
+            flag = flags.get(norm_name(i["name_raw"]))
+            have = flag == "есть" or (flag != "купить" and domain.current_qty(conn, i["product_id"]) > 0)
+            ings.append({"name": i["name_raw"], "qty": i["qty_text"], "unit": i["unit"], "section": i["section"],
+                         "have": have, "buy": flag == "купить"})
+        it["ingredients"] = ings
+        it["type"] = r["type"]
+        it["kcal"] = r["kcal_portion"]
+        it["portions"] = fmt_qty(r["servings"])
+        if it["status"] == "cooked":
+            it["event_id"] = domain.cooked_event_for_plan(conn, it["plan_id"])
+    return items
+
+
+@router.get("/plan")
+def plan(from_: str | None = Query(None, alias="from"), to: str | None = None, days_back: int = 7, days_ahead: int = 30):
+    t = date.today()
+    f = from_ or (t - timedelta(days=days_back)).isoformat()
+    e = to or (t + timedelta(days=days_ahead)).isoformat()
+    return call(_plan_details, f, e)
+
+
+class PlanIn(BaseModel):
+    date: str
+    recipe: str
+    servings: float | None = None
+    meal: str | None = None
+
+
+@router.post("/plan")
+def plan_add(p: PlanIn):
+    return call(domain.set_plan, p.date, p.recipe, p.servings, p.meal or None)
+
+
+class Cook(BaseModel):
+    split: dict[str, float] | None = None
+    servings: float | None = None
+
+
+@router.post("/plan/{plan_id}/cook")
+def plan_cook(plan_id: int, c: Cook | None = None):
+    def fn(conn):
+        if c and c.servings:
+            conn.execute("UPDATE plan SET servings=? WHERE id=?", (c.servings, plan_id))
+        return domain.mark_cooked(conn, plan_id, "web", split=c.split if c else None)
+    return call(fn)
+
+
+class Skip(BaseModel):
+    skipped: bool = True
+
+
+@router.post("/plan/{plan_id}/skip")
+def plan_skip(plan_id: int, s: Skip | None = None):
+    return call(domain.skip_plan, plan_id, s.skipped if s else True)
+
+
+class Move(BaseModel):
+    date: str
+
+
+@router.post("/plan/{plan_id}/move")
+def plan_move(plan_id: int, m: Move):
+    return call(domain.move_plan, plan_id, m.date)
+
+
+@router.delete("/plan/{plan_id}")
+def plan_delete(plan_id: int):
+    def fn(conn):
+        st = conn.execute("SELECT status FROM plan WHERE id=?", (plan_id,)).fetchone()
+        if not st:
+            raise domain.NotFound("Нет такого плана")
+        if st["status"] == "cooked":
+            raise ValueError("Приготовленное блюдо нельзя убрать — сначала отмени готовку")
+        return domain.remove_plan(conn, plan_id)
+    return call(fn)
+
+
+@router.post("/events/{event_id}/undo")
+def event_undo(event_id: int):
+    return call(domain.undo_event, event_id)
+
+
+@router.get("/events")
+def events(limit: int = 30):
+    return call(domain.recent_events, limit)
+
+
+# ---------------------------------------------------------------- рецепты
+
+@router.get("/recipes")
+def recipes():
+    def fn(conn):
+        out = []
+        for r in domain.list_recipes(conn):
+            full = domain.get_recipe(conn, r["name"])
+            full["cooked"] = [x[0] for x in conn.execute(
+                "SELECT pl.date FROM plan pl JOIN recipes rr ON rr.id=pl.recipe_id"
+                " WHERE rr.name=? AND pl.status='cooked' ORDER BY pl.date", (r["name"],))]
+            out.append(full)
+        return out
+    return call(fn)
+
+
+# ---------------------------------------------------------------- покупки
+
+@router.get("/shopping")
+def shopping(days: int = 7):
+    def fn(conn):
+        conn.execute("DELETE FROM shopping_checks WHERE checked_at < datetime('now', '-30 days')")
+        sl = domain.shopping_list(conn, days)
+        checked = {r[0] for r in conn.execute("SELECT name FROM shopping_checks")}
+        for it in sl["items"]:
+            it["checked"] = it["name"] in checked
+        sl["extra"] = [{"id": r["id"], "name": r["name"], "qty": r["qty_text"] or fmt_qty(r["qty"]),
+                        "unit": r["unit"], "checked": bool(r["done"])}
+                       for r in conn.execute("SELECT * FROM shopping_extra WHERE done=0 OR"
+                                             " created_at > datetime('now','-7 days') ORDER BY done, id")]
+        return sl
+    return call(fn)
+
+
+class Check(BaseModel):
+    name: str
+    checked: bool
+
+
+@router.post("/shopping/check")
+def shopping_check(c: Check):
+    def fn(conn):
+        if c.checked:
+            conn.execute("INSERT OR REPLACE INTO shopping_checks(name) VALUES (?)", (c.name,))
+        else:
+            conn.execute("DELETE FROM shopping_checks WHERE name=?", (c.name,))
+        return {"ok": True}
+    return call(fn)
+
+
+class Extra(BaseModel):
+    name: str
+    qty: str | None = None
+    unit: str | None = None
+
+
+@router.post("/shopping/extra")
+def shopping_extra_add(x: Extra):
+    def fn(conn):
+        if not x.name.strip():
+            raise ValueError("Пустое название")
+        from .units import parse_qty
+        p = domain.find_product(conn, x.name)
+        eid = conn.execute("INSERT INTO shopping_extra(name, product_id, qty, qty_text, unit) VALUES (?,?,?,?,?)",
+                           (x.name.strip(), p["id"] if p else None, parse_qty(x.qty), x.qty or None,
+                            x.unit or None)).lastrowid
+        return {"id": eid}
+    return call(fn)
+
+
+class ExtraDone(BaseModel):
+    checked: bool
+
+
+@router.post("/shopping/extra/{extra_id}")
+def shopping_extra_done(extra_id: int, d: ExtraDone):
+    def fn(conn):
+        conn.execute("UPDATE shopping_extra SET done=? WHERE id=?", (int(d.checked), extra_id))
+        return {"ok": True}
+    return call(fn)
+
+
+@router.delete("/shopping/extra/{extra_id}")
+def shopping_extra_delete(extra_id: int):
+    def fn(conn):
+        conn.execute("DELETE FROM shopping_extra WHERE id=?", (extra_id,))
+        return {"ok": True}
+    return call(fn)
+
+
+# ---------------------------------------------------------------- люди и питание
+
+@router.get("/people")
+def people():
+    def fn(conn):
+        return [{"id": r["id"], "name": r["name"], "kcal": r["kcal_target"], "p": r["protein_target"],
+                 "f": r["fat_target"], "c": r["carbs_target"], "fiber": r["fiber_target"]}
+                for r in conn.execute("SELECT * FROM people ORDER BY id")]
+    return call(fn)
+
+
+class PersonIn(BaseModel):
+    name: str
+    kcal: float | None = None
+    p: float | None = None
+    f: float | None = None
+    c: float | None = None
+    fiber: float | None = None
+
+
+@router.put("/people/{person_id}")
+def person_update(person_id: int, x: PersonIn):
+    def fn(conn):
+        if not x.name.strip():
+            raise ValueError("Пустое имя")
+        n = conn.execute("UPDATE people SET name=?, kcal_target=?, protein_target=?, fat_target=?, carbs_target=?,"
+                         " fiber_target=? WHERE id=?",
+                         (x.name.strip(), x.kcal, x.p, x.f, x.c, x.fiber, person_id)).rowcount
+        if not n:
+            raise domain.NotFound("Нет такого человека")
+        return {"ok": True}
+    return call(fn)
+
+
+@router.get("/nutrition/{person_id}")
+def nutrition(person_id: int, from_: str = Query(..., alias="from"), to: str = Query(...)):
+    def fn(conn):
+        rows = conn.execute("SELECT * FROM intake WHERE person_id=? AND date BETWEEN ? AND ? ORDER BY date, id",
+                            (person_id, from_, to)).fetchall()
+        return [{"id": r["id"], "date": r["date"], "what": r["what"], "servings": fmt_qty(r["servings"]),
+                 "kcal": r["kcal"], "p": r["protein"], "f": r["fat"], "c": r["carbs"], "fiber": r["fiber"],
+                 "auto": r["event_id"] is not None} for r in rows]
+    return call(fn)
+
+
+class IntakeIn(BaseModel):
+    person_id: int
+    date: str
+    what: str
+    kcal: float | None = None
+    p: float | None = None
+    f: float | None = None
+    c: float | None = None
+    fiber: float | None = None
+
+
+@router.post("/intake")
+def intake_add(x: IntakeIn):
+    def fn(conn):
+        name = conn.execute("SELECT name FROM people WHERE id=?", (x.person_id,)).fetchone()
+        if not name:
+            raise domain.NotFound("Нет такого человека")
+        return domain.add_intake(conn, name[0], x.date, x.what, x.kcal, x.p, x.f, x.c, x.fiber)
+    return call(fn)
+
+
+@router.delete("/intake/{intake_id}")
+def intake_delete(intake_id: int):
+    def fn(conn):
+        conn.execute("DELETE FROM intake WHERE id=?", (intake_id,))
+        return {"ok": True}
+    return call(fn)
+
+
+# для отладки фронтенда: всё одним запросом
+@router.get("/summary")
+def summary():
+    def fn(conn):
+        q = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+        return {"stock": q("SELECT COUNT(*) FROM stock WHERE qty>0"), "recipes": q("SELECT COUNT(*) FROM recipes"),
+                "planned": q("SELECT COUNT(*) FROM plan WHERE status='planned' AND date>=date('now','localtime')")}
+    return call(fn)
+

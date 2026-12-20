@@ -1,0 +1,121 @@
+"""REST API веб-приложения. TestClient без `with`: lifespan (MCP session manager) не запускается,
+миграции делает фикстура conn."""
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import api
+from scripts import import_planner
+
+SEED = Path(__file__).resolve().parent.parent / "seed" / "planner-export.json"
+TODAY = date.today().isoformat()
+
+
+@pytest.fixture
+def c(conn):
+    import_planner.run(conn, json.loads(SEED.read_text(encoding="utf-8")))
+    conn.commit()
+    return TestClient(api)
+
+
+def test_static_and_pwa(c):
+    r = c.get("/")
+    assert r.status_code == 200 and "Кухня" in r.text and r.headers["cache-control"] == "no-cache"
+    assert c.get("/manifest.webmanifest").json()["display"] == "standalone"
+    sw = c.get("/sw.js")
+    assert sw.status_code == 200 and "/api" in sw.text
+    assert c.get("/static/app.js").status_code == 200
+    assert c.get("/static/icons/icon-512.png").headers["content-type"] == "image/png"
+
+
+def test_stock_adjust_spoils_and_undo(c):
+    items = c.get("/api/stock").json()
+    assert len(items) == 19
+    r = c.post("/api/stock/adjust", json={"product": "Гречка «Житница»", "delta": -100}).json()
+    assert r["qty"] == 1500
+    c.post(f"/api/events/{r['event_id']}/undo")
+    g = next(i for i in c.get("/api/stock").json() if i["name"].startswith("Гречка"))
+    assert g["qty"] == 1600
+    c.post("/api/stock/spoils", json={"product": "Гречка «Житница»", "value": True})
+    g = next(i for i in c.get("/api/stock").json() if i["name"].startswith("Гречка"))
+    assert g["spoils_soon"] is True
+    assert c.post("/api/stock/adjust", json={"product": "Нет такого", "qty": 1}).status_code == 404
+
+
+def test_add_product(c):
+    r = c.post("/api/products", json={"name": "Яблоки", "category": "Фрукты и ягоды", "qty": 6, "unit": "шт"})
+    assert r.status_code == 200
+    a = next(i for i in c.get("/api/stock").json() if i["name"] == "Яблоки")
+    assert a["qty"] == 6 and a["unit"] == "шт" and a["cat"] == "Фрукты и ягоды" and a["conf"] == "exact"
+
+
+def test_plan_cook_writes_intake_and_undo(c):
+    c.put("/api/people/1", json={"name": "Денис", "kcal": 2200})
+    p = c.post("/api/plan", json={"date": TODAY, "recipe": "Гречка с грибами"}).json()
+    plan = c.get("/api/plan").json()
+    item = next(x for x in plan if x["plan_id"] == p["plan_id"])
+    assert item["ingredients"] and any(i["have"] for i in item["ingredients"])
+    r = c.post(f"/api/plan/{p['plan_id']}/cook", json={"split": {"1": 1.5, "2": 0.5}}).json()
+    assert {x["person"]: x["servings"] for x in r["intake"]} == {"Денис": 1.5, "Второй": 0.5}
+    n = c.get(f"/api/nutrition/1?from={TODAY}&to={TODAY}").json()
+    assert n[0]["kcal"] == 960 and n[0]["auto"] is True          # 640 ккал × 1.5
+    item = next(x for x in c.get("/api/plan").json() if x["plan_id"] == p["plan_id"])
+    assert item["status"] == "cooked" and item["event_id"] == r["event_id"]
+    c.post(f"/api/events/{r['event_id']}/undo")
+    assert c.get(f"/api/nutrition/1?from={TODAY}&to={TODAY}").json() == []
+    item = next(x for x in c.get("/api/plan").json() if x["plan_id"] == p["plan_id"])
+    assert item["status"] == "planned"
+
+
+def test_cook_default_split_equal(c):
+    p = c.post("/api/plan", json={"date": TODAY, "recipe": "Карбонара с салатом", "servings": 2}).json()
+    r = c.post(f"/api/plan/{p['plan_id']}/cook").json()
+    assert [x["servings"] for x in r["intake"]] == [1, 1]
+
+
+def test_plan_skip_move_delete(c):
+    p = c.post("/api/plan", json={"date": TODAY, "recipe": "Мисо-суп"}).json()
+    pid = p["plan_id"]
+    assert c.post(f"/api/plan/{pid}/skip", json={"skipped": True}).json()["status"] == "skipped"
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    c.post(f"/api/plan/{pid}/move", json={"date": tomorrow})
+    item = next(x for x in c.get("/api/plan").json() if x["plan_id"] == pid)
+    assert item["date"] == tomorrow and item["status"] == "planned"
+    assert c.delete(f"/api/plan/{pid}").status_code == 200
+    assert not any(x["plan_id"] == pid for x in c.get("/api/plan").json())
+
+
+def test_shopping_checks_and_extra(c):
+    c.post("/api/plan", json={"date": TODAY, "recipe": "Карбонара с салатом"})
+    sl = c.get("/api/shopping?days=7").json()
+    name = next(i["name"] for i in sl["items"] if i["name"].startswith("Бекон"))
+    c.post("/api/shopping/check", json={"name": name, "checked": True})
+    sl = c.get("/api/shopping?days=7").json()
+    assert next(i for i in sl["items"] if i["name"] == name)["checked"] is True
+    x = c.post("/api/shopping/extra", json={"name": "Салфетки", "qty": "2 пачки"}).json()
+    c.post(f"/api/shopping/extra/{x['id']}", json={"checked": True})
+    ex = next(e for e in c.get("/api/shopping").json()["extra"] if e["id"] == x["id"])
+    assert ex["checked"] is True and ex["qty"] == "2 пачки"
+    c.delete(f"/api/shopping/extra/{x['id']}")
+    assert not any(e["id"] == x["id"] for e in c.get("/api/shopping").json()["extra"])
+
+
+def test_people_and_manual_intake(c):
+    assert c.put("/api/people/2", json={"name": "Аня", "kcal": 1800, "p": 80}).status_code == 200
+    people = c.get("/api/people").json()
+    assert people[1]["name"] == "Аня" and people[1]["kcal"] == 1800
+    r = c.post("/api/intake", json={"person_id": 2, "date": TODAY, "what": "Яблоко", "kcal": 80}).json()
+    rows = c.get(f"/api/nutrition/2?from={TODAY}&to={TODAY}").json()
+    assert rows[0]["what"] == "Яблоко" and rows[0]["auto"] is False
+    c.delete(f"/api/intake/{r['intake_id']}")
+    assert c.get(f"/api/nutrition/2?from={TODAY}&to={TODAY}").json() == []
+
+
+def test_recipes(c):
+    rs = c.get("/api/recipes").json()
+    assert len(rs) == 11
+    b = next(r for r in rs if r["name"].startswith("Буррито"))
+    assert b["cooked"] == ["2026-12-18"] and any(i["section"] == "sauce" for i in b["ingredients"])
