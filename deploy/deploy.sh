@@ -35,6 +35,6 @@ ssh "$HOST" 'set -e
   systemctl enable --now kitchen-backup.timer
   systemctl enable kitchen.service
   systemctl restart kitchen.service
-  sleep 3
+
   systemctl is-active kitchen.service
-  curl -fsS http://127.0.0.1:8100/health; echo'
+  curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8100/health; echo'
