@@ -143,3 +143,18 @@ def test_api_not_cached_and_shell_versions_match(c):
     index, sw = c.get("/").text, c.get("/sw.js").text
     ver = set(re.findall(r"\?v=(\d+)", index + sw)) | set(re.findall(r"kitchen-static-v(\d+)", sw))
     assert len(ver) == 1
+
+
+def test_holidays_api(c):
+    ev = c.post("/api/holidays", json={"name": "Новый год", "date": "2026-12-31", "guests": 2}).json()
+    rid = c.get("/api/recipes").json()[0]["id"]
+    dish = c.post(f"/api/holidays/{ev['id']}/dishes", json={"recipe_id": rid, "section": "Закуски",
+                                                             "prep": ["30.12 — купить"]}).json()
+    assert c.post(f"/api/holidays/{ev['id']}/dishes", json={"recipe_id": rid, "section": "Закуски"}).status_code == 400
+    assert c.put(f"/api/holidays/dishes/{dish['dish_id']}", json={"status": "approved"}).json()["status"] == "утверждено"
+    assert c.post(f"/api/holidays/dishes/{dish['dish_id']}/move", json={"delta": 1}).status_code == 200
+    g = c.get(f"/api/holidays/{ev['id']}").json()
+    assert g["sections"][0]["dishes"][0]["recipe_id"] == rid and g["prep"][0]["day"] == "2026-12-30"
+    assert c.get("/api/holidays").json()[0]["dishes"] == 1
+    assert c.delete(f"/api/holidays/dishes/{dish['dish_id']}").status_code == 200
+    assert c.get("/api/holidays/999").status_code == 404

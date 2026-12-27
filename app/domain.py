@@ -1085,8 +1085,15 @@ def set_plan(conn, date_: str, recipe: str, servings: float | None = None, meal:
 
 
 def remove_plan(conn, plan_id: int) -> dict:
-    conn.execute("DELETE FROM plan WHERE id=? AND status<>'cooked'", (plan_id,))
-    return {"removed": plan_id}
+    """Убрать блюдо из плана. Приготовленное убрать нельзя — сначала undo_event."""
+    pl = conn.execute("SELECT pl.*, r.name AS recipe FROM plan pl JOIN recipes r ON r.id=pl.recipe_id WHERE pl.id=?",
+                      (plan_id,)).fetchone()
+    if not pl:
+        raise NotFound("Нет такого плана")
+    if pl["status"] == "cooked":
+        raise ValueError("Приготовленное блюдо нельзя убрать — сначала отмени готовку")
+    conn.execute("DELETE FROM plan WHERE id=?", (plan_id,))
+    return {"removed": plan_id, "date": pl["date"], "recipe": pl["recipe"], "meal": pl["meal"]}
 
 
 def cook_by_date(conn, date_: str, recipe: str, servings: float | None = None, created_by: str | None = None,

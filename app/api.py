@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from . import db, domain
+from . import db, domain, holidays
 from .units import fmt_qty, norm_name
 
 
@@ -245,14 +245,7 @@ def plan_move(plan_id: int, m: Move):
 
 @router.delete("/plan/{plan_id}")
 def plan_delete(plan_id: int):
-    def fn(conn):
-        st = conn.execute("SELECT status FROM plan WHERE id=?", (plan_id,)).fetchone()
-        if not st:
-            raise domain.NotFound("Нет такого плана")
-        if st["status"] == "cooked":
-            raise ValueError("Приготовленное блюдо нельзя убрать — сначала отмени готовку")
-        return domain.remove_plan(conn, plan_id)
-    return call(fn)
+    return call(domain.remove_plan, plan_id)
 
 
 @router.post("/events/{event_id}/undo")
@@ -275,6 +268,70 @@ def recipes():
             out.append(domain.get_recipe(conn, r["name"]))
         return out
     return call(fn)
+
+
+# ---------------------------------------------------------------- праздники (в покупки не идут)
+
+@router.get("/holidays")
+def holidays_list():
+    return call(holidays.list_holidays)
+
+
+class HolidayIn(BaseModel):
+    name: str | None = None
+    date: str | None = None
+    guests: float | None = None
+    note: str | None = None
+
+
+@router.post("/holidays")
+def holiday_create(h: HolidayIn):
+    return call(holidays.create_holiday, h.name or "", h.date or "", h.guests or 2, h.note)
+
+
+@router.get("/holidays/{event_id}")
+def holiday_get(event_id: int):
+    return call(holidays.get_holiday, event_id)
+
+
+@router.put("/holidays/{event_id}")
+def holiday_update(event_id: int, h: HolidayIn):
+    return call(holidays.update_holiday, event_id, h.name, h.date, h.guests, h.note)
+
+
+class DishIn(BaseModel):
+    recipe_id: int | None = None
+    section: str | None = None
+    note: str | None = None
+    status: str | None = None
+    prep: list[str | dict] | None = None
+    position: int | None = None
+
+
+@router.post("/holidays/{event_id}/dishes")
+def holiday_dish_add(event_id: int, d: DishIn):
+    if d.recipe_id is None:
+        raise HTTPException(400, "Нужен recipe_id")
+    return call(holidays.add_holiday_dish, event_id, d.recipe_id, d.section, d.note, d.status, d.prep, d.position)
+
+
+@router.put("/holidays/dishes/{dish_id}")
+def holiday_dish_update(dish_id: int, d: DishIn):
+    return call(holidays.update_holiday_dish, dish_id, d.section, d.note, d.status, d.prep, d.position)
+
+
+class DishMove(BaseModel):
+    delta: int
+
+
+@router.post("/holidays/dishes/{dish_id}/move")
+def holiday_dish_move(dish_id: int, m: DishMove):
+    return call(holidays.move_holiday_dish, dish_id, m.delta)
+
+
+@router.delete("/holidays/dishes/{dish_id}")
+def holiday_dish_delete(dish_id: int):
+    return call(holidays.remove_holiday_dish, dish_id)
 
 
 @router.get("/settings")

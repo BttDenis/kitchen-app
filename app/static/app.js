@@ -86,7 +86,7 @@ async function undoEvent(id, after) {
 }
 
 /* ---------------- вкладки ---------------- */
-const LOADERS = { home: loadHome, plan: loadPlan, book: loadBook, shop: loadShop, nutr: loadNutr };
+const LOADERS = { home: loadHome, plan: loadPlan, book: loadBook, shop: loadShop, fest: loadFest, nutr: loadNutr };
 function openTab(name) {
   if (!LOADERS[name]) name = "home";
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
@@ -474,6 +474,125 @@ function renderShop() {
   };
 }
 
+/* ================= ПРАЗДНИК ================= */
+// Отдельное меню на праздник. В «Покупки», «Дома» и списание не попадает.
+const SECTIONS = ["Закуски", "Горячее", "Салаты", "Гарниры", "Десерты", "Напитки"];
+const SECTION_IC = { "Закуски": "🥖", "Горячее": "🍗", "Салаты": "🥗", "Гарниры": "🥔", "Десерты": "🍰", "Напитки": "🥂" };
+
+async function loadFest() {
+  S.fests = await api("GET", "/holidays");
+  if (!S.fests.some(e => e.id === S.festId)) {
+    const t = today();
+    S.festId = (S.fests.find(e => e.date >= t) || S.fests[S.fests.length - 1])?.id || null;
+  }
+  S.fest = S.festId ? await api("GET", `/holidays/${S.festId}`) : null;
+  renderFest();
+}
+
+const ddmm = s => { const x = pd(s); return String(x.getDate()).padStart(2, "0") + "." + String(x.getMonth() + 1).padStart(2, "0"); };
+
+function renderFest() {
+  const el = $("#fest"), ev = S.fest, t = today();
+  const chips = S.fests.length > 1 ? `<div class="chips">${S.fests.map(e => `<button class="chip ${e.id === S.festId ? "on" : ""}" data-fe="${e.id}">${esc(e.name)}</button>`).join("")}</div>` : "";
+  if (!ev) {
+    el.innerHTML = `<div class="toolbar">${chips}<button class="btn pri" id="fest-new">＋ Праздник</button></div>
+      <div class="empty">Праздников пока нет. Создай, например, «Новый год».</div>`;
+    $("#fest-new", el).onclick = () => festEdit();
+    return;
+  }
+  const n = ev.per_person, guests = +ev.guests;
+  const days = [...new Set(ev.prep.map(p => p.day))];
+  const ing = arr => `<ul>${arr.map(i => `<li>${esc(i.name)}${i.qty ? " — " + esc(i.qty) + " " + esc(i.unit || "") : ""}${i.optional ? " <span class=\"note\">(по желанию)</span>" : ""}</li>`).join("")}</ul>`;
+  const dish = (x, i, all) => `<div class="meal fest-dish ${x.status}">
+      <div class="dn">${esc(x.recipe)} <button class="tag ${x.status === "approved" ? "ok" : "check"} st-btn" data-fs="${x.dish_id}" title="Переключить статус">${x.status === "approved" ? "✓ утверждено" : "💬 обсуждаем"}</button></div>
+      <div class="note">${[x.time && "⏱ " + x.time, x.portions && `рецепт на ${x.portions} порц.` + (+x.portions !== guests ? ` (гостей ${num(guests)})` : ""),
+        x.per_portion?.kcal != null && `${num(x.per_portion.kcal)} ккал на порцию`].filter(Boolean).map(esc).join(" · ")}</div>
+      ${x.note ? `<div class="fest-note">${esc(x.note)}</div>` : ""}
+      ${x.prep.length ? `<ul class="prep">${x.prep.map(p => `<li><b>${esc(ddmm(p.day))}</b> ${esc(p.text)}</li>`).join("")}</ul>` : ""}
+      ${x.ingredients.length ? `<details><summary class="note">Ингредиенты (${x.ingredients.length})</summary>${ing(x.ingredients)}</details>` : ""}
+      ${x.steps.length ? `<details><summary class="note">Как готовить</summary><ol class="steps">${x.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol></details>` : ""}
+      <div class="acts" style="margin-top:8px">
+        <button class="btn icon sm" data-fm="-1" data-id="${x.dish_id}" ${i ? "" : "disabled"} aria-label="Выше: ${esc(x.recipe)}">↑</button>
+        <button class="btn icon sm" data-fm="1" data-id="${x.dish_id}" ${i < all.length - 1 ? "" : "disabled"} aria-label="Ниже: ${esc(x.recipe)}">↓</button>
+        <button class="btn sm" data-fd="${x.dish_id}">Изменить</button>
+        <button class="btn icon sm ghost" data-fx="${x.dish_id}" aria-label="Убрать из праздника: ${esc(x.recipe)}">✕</button></div></div>`;
+  el.innerHTML = `<div class="toolbar">${chips}<button class="btn pri" id="fest-add">＋ Блюдо</button>
+      <button class="btn" id="fest-new">＋ Праздник</button></div>
+    <div class="card fest-head"><h3>🎄 ${esc(ev.name)} <button class="btn sm ghost" id="fest-edit">Изменить</button></h3>
+      <div class="note">${esc(fmtDay(ev.date))} · гостей: ${esc(num(guests))} · блюд: ${ev.dish_count}</div>
+      ${ev.note ? `<div class="fest-note">${esc(ev.note)}</div>` : ""}
+      ${ev.dish_count ? `<div class="note" style="margin-top:6px">На человека за столом (по порции каждого блюда): <b>${num(n.kcal)} ккал</b> · Б ${num(n.p)} · Ж ${num(n.f)} · У ${num(n.c)} · клетчатка ${num(n.fiber)} г</div>` : ""}
+      ${ev.no_nutrition ? `<div class="note">Без КБЖУ: ${ev.no_nutrition.map(esc).join(", ")}</div>` : ""}
+      <p class="note" style="margin:6px 0 0">Это меню не попадает в «Покупки» и «Дома».</p></div>
+    ${days.length ? `<div class="card prep-plan"><h3>🗓 Подготовка</h3>${days.map(d => `<div class="prep-day ${d < t ? "past" : d === t ? "today" : ""}">
+        <b>${esc(fmtDay(d))}${d === t ? " — сегодня" : ""}</b><ul>${ev.prep.filter(p => p.day === d).map(p => `<li>${esc(p.text)} <span class="note">· ${esc(p.dish)}</span></li>`).join("")}</ul></div>`).join("")}</div>` : ""}
+    ${ev.dish_count ? ev.sections.filter(s => s.dishes.length).map(s => `<h2>${SECTION_IC[s.section]} ${esc(s.section)} <span class="note">${s.dishes.length}</span></h2>
+      <div class="grid">${s.dishes.map((x, i, all) => `<div class="card">${dish(x, i, all)}</div>`).join("")}</div>`).join("")
+      : `<div class="empty">В меню пока ничего нет. Добавь блюдо из рецептов кнопкой «＋ Блюдо».</div>`}`;
+  $$("[data-fe]", el).forEach(b => b.onclick = () => { S.festId = +b.dataset.fe; loadFest(); });
+  $("#fest-add", el).onclick = () => festDish();
+  $("#fest-new", el).onclick = () => festEdit();
+  $("#fest-edit", el).onclick = () => festEdit(ev);
+  const find = id => ev.sections.flatMap(s => s.dishes).find(x => x.dish_id === id);
+  $$("[data-fs]", el).forEach(b => b.onclick = async () => {
+    const x = find(+b.dataset.fs);
+    await api("PUT", `/holidays/dishes/${x.dish_id}`, { status: x.status === "approved" ? "discuss" : "approved" });
+    loadFest();
+  });
+  $$("[data-fm]", el).forEach(b => b.onclick = async () => { await api("POST", `/holidays/dishes/${b.dataset.id}/move`, { delta: +b.dataset.fm }); loadFest(); });
+  $$("[data-fd]", el).forEach(b => b.onclick = () => festDish(find(+b.dataset.fd)));
+  $$("[data-fx]", el).forEach(b => b.onclick = async () => {
+    const r = await api("DELETE", `/holidays/dishes/${b.dataset.fx}`);
+    await loadFest();
+    toast(`Убрано из праздника: ${r.recipe}`, async () => {
+      await api("POST", `/holidays/${ev.id}/dishes`, { recipe_id: r.recipe_id, section: r.section, note: r.note, status: r.status,
+        prep: r.prep, position: r.position });
+      loadFest();
+    });
+  });
+}
+
+async function festEdit(ev) {
+  const res = await dialog(`<h3>${ev ? "Праздник" : "Новый праздник"}</h3><div class="form">
+    <label class="full">Название<input name="name" required value="${esc(ev?.name || "")}" placeholder="Например: Новый год"></label>
+    <label>Дата<input type="date" name="date" required value="${esc(ev?.date || today())}"></label>
+    <label>Гостей<input type="number" name="guests" min="1" step="1" inputmode="numeric" required value="${esc(num(ev?.guests || 2))}"></label>
+    <label class="full">Заметка<input name="note" value="${esc(ev?.note || "")}"></label></div>`);
+  if (!(res instanceof FormData)) return;
+  const body = { name: res.get("name"), date: res.get("date"), guests: +res.get("guests"), note: res.get("note") };
+  const r = ev ? await api("PUT", `/holidays/${ev.id}`, body) : await api("POST", "/holidays", body);
+  S.festId = r.id;
+  toast("Сохранено");
+  loadFest();
+}
+
+/** Добавить блюдо (x не задан) или изменить блюдо праздника x. */
+async function festDish(x) {
+  const ev = S.fest;
+  const recipes = x ? [] : await api("GET", "/recipes");
+  const used = new Set(ev.sections.flatMap(s => s.dishes.map(d => d.recipe_id)));
+  const free = recipes.filter(r => !used.has(r.id)).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  if (!x && !free.length) { toast("Все рецепты уже в меню праздника"); return; }
+  const guess = r => /закуск/i.test(r?.type || "") ? "Закуски" : /салат/i.test(r?.name || "") ? "Салаты" : /десерт/i.test(r?.type || "") ? "Десерты" : "Горячее";
+  const prepText = (x?.prep || []).map(p => ddmm(p.day) + " " + p.text).join("\n");
+  const res = await dialog(`<h3>${x ? esc(x.recipe) : "Блюдо в праздник"}</h3><div class="form">
+    ${x ? "" : `<label class="full">Рецепт<select name="recipe" required>${free.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>`}
+    <label>Раздел<select name="section">${SECTIONS.map(s => `<option ${s === (x?.section || guess(free[0])) ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+    <label>Статус<select name="status"><option value="discuss" ${x?.status !== "approved" ? "selected" : ""}>обсуждаем</option>
+      <option value="approved" ${x?.status === "approved" ? "selected" : ""}>утверждено</option></select></label>
+    <label class="full">Заметка<input name="note" value="${esc(x?.note || "")}"></label>
+    <label class="full">Подготовка по дням — каждая строка: дата и что сделать
+      <textarea name="prep" rows="3" placeholder="29.12 утром — курицу в холодильник&#10;30.12 вечером — замариновать">${esc(prepText)}</textarea></label></div>`,
+    { ok: x ? "Сохранить" : "Добавить" });
+  if (!(res instanceof FormData)) return;
+  const prep = res.get("prep").split("\n").map(s => s.trim()).filter(Boolean);
+  const body = { section: res.get("section"), status: res.get("status"), note: res.get("note"), prep };
+  if (x) await api("PUT", `/holidays/dishes/${x.dish_id}`, body);
+  else await api("POST", `/holidays/${ev.id}/dishes`, { ...body, recipe_id: +res.get("recipe") });
+  toast(x ? "Сохранено" : "Добавлено в праздник");
+  loadFest();
+}
+
 /* ================= ПИТАНИЕ ================= */
 function nutrPath(person, d) {
   const mStart = d.slice(0, 8) + "01";
@@ -571,6 +690,7 @@ const PATHS = {
   plan: () => ["/plan?days_back=7&days_ahead=60", "/recipes"],
   book: () => ["/recipes", "/queue"],
   shop: () => [`/shopping?days=${S.shopDays}`],
+  fest: () => ["/holidays", ...(S.festId ? [`/holidays/${S.festId}`] : [])],
   nutr: () => ["/people", ...(S.person ? [nutrPath(S.person, S.nutrDate)] : [])],
 };
 const getText = path => fetch("/api" + path, { credentials: "same-origin", cache: "no-store" })

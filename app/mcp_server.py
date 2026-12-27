@@ -13,7 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import db, domain
+from . import db, domain, holidays
 
 INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
@@ -29,7 +29,11 @@ INSTRUCTIONS = (
     "times_cooked/last_cooked у рецептов — сколько раз и когда последний раз готовили. "
     "Очередь (get_queue) — блюда в порядке, в котором их хотят готовить, без дат; это не план. "
     "Если в get_settings stock_deduction=false, mark_cooked не списывает остатки (только статус и КБЖУ): списание "
-    "на паузе до фото-ревизии, не списывай продукты вручную. Включай set_stock_deduction только по просьбе хозяев."
+    "на паузе до фото-ревизии, не списывай продукты вручную. Включай set_stock_deduction только по просьбе хозяев. "
+    "Праздничное меню (Новый год и т.п.) — list_events/get_event: блюда по разделам, статус утверждено/обсуждаем, "
+    "подготовка по дням. Рецепты добавлять (upsert_recipe, add_event_dish) только после одобрения Дениса. "
+    "Блюда праздника не идут в покупки и не списываются — это не план; не ставь их ещё и в план. "
+    "list_events — праздники; recent_events/undo_event — журнал запасов, это другое."
 )
 
 mcp = MCPServer(name="kitchen", instructions=INSTRUCTIONS, version="0.2.0")
@@ -212,6 +216,63 @@ def get_plan(from_date: str, to_date: str) -> Any:
 def set_plan(date: str, recipe: str, servings: float | None = None, meal: str | None = None) -> Any:
     """Поставить блюдо в план на дату (или поменять порции, если уже стоит). servings по умолчанию — порции рецепта."""
     return _run(domain.set_plan, date, recipe, servings, meal)
+
+
+@mcp.tool()
+def remove_from_plan(plan_id: int) -> Any:
+    """Убрать блюдо из плана (plan_id из get_plan). Приготовленное нельзя — сначала undo_event."""
+    return _run(domain.remove_plan, plan_id)
+
+
+@mcp.tool()
+def list_events() -> Any:
+    """Праздники (Новый год и т.п.): id, название, дата, гостей, сколько блюд. Это не журнал запасов."""
+    return _run(holidays.list_holidays)
+
+
+@mcp.tool()
+def get_event(event: str) -> Any:
+    """Праздничное меню целиком (event — id или название): разделы Закуски/Горячее/Салаты/Гарниры/Десерты/Напитки,
+    в каждом блюда (dish_id, рецепт с ингредиентами и шагами, status approved|discuss, note, prep — подготовка
+    по дням); prep — общий план подготовки по дням; per_person — КБЖУ на человека (по порции каждого блюда)."""
+    return _run(holidays.get_holiday, event)
+
+
+@mcp.tool()
+def create_event(name: str, date: str, guests: float = 2, note: str | None = None) -> Any:
+    """Создать праздник: название, дата (YYYY-MM-DD), число гостей."""
+    return _run(holidays.create_holiday, name, date, guests, note)
+
+
+@mcp.tool()
+def update_event(event: str, name: str | None = None, date: str | None = None, guests: float | None = None,
+                 note: str | None = None) -> Any:
+    """Поменять название, дату, число гостей или заметку праздника (не переданное не меняется)."""
+    return _run(holidays.update_holiday, event, name, date, guests, note)
+
+
+@mcp.tool()
+def add_event_dish(event: str, recipe_id: int, section: str, note: str | None = None, status: str = "discuss",
+                   prep: list | None = None, position: int | None = None) -> Any:
+    """Добавить рецепт (id из list_recipes) в меню праздника. section: Закуски|Горячее|Салаты|Гарниры|Десерты|Напитки;
+    status: approved (утверждено) | discuss (обсуждаем); prep — подготовка по дням: ["29.12 утром — курицу в
+    холодильник", ...] или [{"day": "2026-12-29", "text": "..."}]. В покупки и план не попадает.
+    Только для рецептов, которые Денис одобрил."""
+    return _run(holidays.add_holiday_dish, event, recipe_id, section, note, status, prep, position)
+
+
+@mcp.tool()
+def update_event_dish(dish_id: int, section: str | None = None, note: str | None = None, status: str | None = None,
+                      prep: list | None = None, position: int | None = None) -> Any:
+    """Изменить блюдо праздника (dish_id из get_event): раздел, заметку (""  — убрать), статус, подготовку
+    (заменяет весь список; [] — убрать), место в разделе (с 1). Не переданное не меняется."""
+    return _run(holidays.update_holiday_dish, dish_id, section, note, status, prep, position)
+
+
+@mcp.tool()
+def remove_event_dish(dish_id: int) -> Any:
+    """Убрать блюдо из меню праздника. Рецепт остаётся в «Меню»."""
+    return _run(holidays.remove_holiday_dish, dish_id)
 
 
 @mcp.tool()
