@@ -243,6 +243,35 @@ def set_product_category(conn, product: str, category: str) -> dict:
     return {"name": p["name"], "category": category}
 
 
+TARGET_COLS = {"kcal": "kcal_target", "p": "protein_target", "f": "fat_target", "c": "carbs_target",
+               "fiber": "fiber_target"}
+
+
+def _person(conn, person):
+    key = str(person).strip().lower()   # lower() в SQLite не знает кириллицу
+    row = next((r for r in conn.execute("SELECT * FROM people")
+                if str(r["id"]) == key or r["name"].lower() == key), None)
+    if not row:
+        raise NotFound(f"Нет человека «{person}». Есть: " + ", ".join(r["name"] for r in conn.execute("SELECT name FROM people")))
+    return row
+
+
+def get_targets(conn, person: str | None = None) -> list[dict]:
+    rows = [_person(conn, person)] if person else conn.execute("SELECT * FROM people ORDER BY id").fetchall()
+    return [{"person": r["name"], **{k: r[c] for k, c in TARGET_COLS.items()}} for r in rows]
+
+
+def set_targets(conn, person: str, **vals) -> dict:
+    """Дневные цели КБЖУ человека; переданные поля меняются, остальные остаются."""
+    p = _person(conn, person)
+    upd = {TARGET_COLS[k]: float(v) for k, v in vals.items() if v is not None}
+    if any(v < 0 for v in upd.values()):
+        raise ValueError("цели не могут быть отрицательными")
+    if upd:
+        conn.execute(f"UPDATE people SET {', '.join(c + '=?' for c in upd)} WHERE id=?", (*upd.values(), p["id"]))
+    return get_targets(conn, p["name"])[0]
+
+
 def set_product_minor(conn, product: str, minor: bool = True) -> dict:
     """Второстепенный продукт (желатин, красители, редкие специи…) — в «Дома» под «Ещё N» своей категории."""
     p = product_by_name(conn, product)

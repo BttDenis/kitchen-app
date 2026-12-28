@@ -70,6 +70,19 @@ def get_stock(category: str | None = None) -> Any:
 
 
 @mcp.tool()
+def get_targets(person: str | None = None) -> Any:
+    """Дневные цели КБЖУ (kcal, p — белки г, f — жиры г, c — углеводы г, fiber — клетчатка г); без person — у всех."""
+    return _run(domain.get_targets, person)
+
+
+@mcp.tool()
+def set_targets(person: str, kcal: float | None = None, p: float | None = None, f: float | None = None,
+                c: float | None = None, fiber: float | None = None) -> Any:
+    """Поменять дневные цели КБЖУ человека («Денис» или «Лана»); не переданные поля не меняются."""
+    return _run(domain.set_targets, person, kcal=kcal, p=p, f=f, c=c, fiber=fiber)
+
+
+@mcp.tool()
 def set_product_minor(product: str, minor: bool = True) -> Any:
     """Пометить продукт второстепенным (minor=true: желатин, красители, разрыхлитель, редкие специи — в «Дома»
     прячется под «▸ Ещё N» своей категории) или вернуть в основные (minor=false). На покупки и план не влияет."""

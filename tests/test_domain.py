@@ -192,3 +192,15 @@ def test_minor_flag_in_stock(conn):
     assert d.get_stock(conn)[0]["minor"] is True
     d.set_product_minor(conn, "Желатин", False)
     assert "minor" not in d.get_stock(conn)[0]
+
+
+def test_set_targets_partial(conn):
+    if not conn.execute("SELECT 1 FROM people").fetchone():
+        conn.executemany("INSERT INTO people(name, kcal_target, protein_target, fat_target, carbs_target, fiber_target)"
+                         " VALUES (?, 2000, 90, 70, 250, 28)", [("Денис",), ("Лана",)])
+    before = d.get_targets(conn)
+    r = d.set_targets(conn, "денис", kcal=2600, p=140, f=None)
+    assert r["kcal"] == 2600 and r["p"] == 140 and r["f"] == before[0]["f"]
+    assert d.get_targets(conn, "Лана")[0] == before[1]
+    with pytest.raises(d.NotFound):
+        d.set_targets(conn, "Боб", kcal=1)
