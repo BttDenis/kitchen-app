@@ -55,3 +55,11 @@ def test_daily_alerts_once_with_buttons_and_answers(conn):
     a = st.alerts(conn, date(2026, 12, 29))
     assert names(a["out"]) == ["Оливковое масло"]
     n.mark_read(conn, "denis")
+
+
+def test_marked_out_without_history_goes_to_shopping(conn):
+    setup(conn)
+    st.mark_out(conn, "Яйца")                      # «испортились» — было дома, хоть и не вносили
+    assert "Яйца" in names(d.shopping_list(conn, 7, date(2026, 12, 28))["items"])
+    d.create_product(conn, "Сыр", "г", "Сыры")
+    assert "Сыр" not in names(d.shopping_list(conn, 7, date(2026, 12, 28))["items"])

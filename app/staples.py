@@ -94,14 +94,21 @@ def confirm_has(conn, product: str) -> dict:
     return {"name": p["name"], "confirmed": True}
 
 
+def _marked_out(conn, pid: int) -> bool:
+    """Явно отмечено «закончилось» (кнопкой / в чате) после последнего пополнения — значит, было дома."""
+    rid = _restock(conn, pid)[0] or 0
+    return conn.execute("SELECT 1 FROM events e JOIN event_lines l ON l.event_id=e.id WHERE l.product_id=?"
+                        " AND e.note='закончилось' AND e.undone_at IS NULL AND e.id>? LIMIT 1", (pid, rid)).fetchone() is not None
+
+
 def shopping_items(conn) -> list[dict]:
     """Базовые, которые закончились (и когда-то были дома) или отмечены «заканчивается»."""
     out = []
-    for p in conn.execute("SELECT * FROM products WHERE (staple=1 OR low=1) AND never_buy=0").fetchall():
+    for p in conn.execute("SELECT * FROM products WHERE never_buy=0").fetchall():
         q = d.current_qty(conn, p["id"])
         if p["low"] and q > 1e-9:
             out.append({"name": p["name"], "note": "заканчивается", "for": []})
-        elif p["staple"] and q <= 1e-9 and _restock(conn, p["id"])[0] is not None:
+        elif q <= 1e-9 and (_marked_out(conn, p["id"]) or (p["staple"] and _restock(conn, p["id"])[0] is not None)):
             out.append({"name": p["name"], "note": "закончилось", "for": []})
     return out
 
