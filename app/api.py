@@ -66,6 +66,16 @@ def suggest(days: int = 7):
     return call(domain.suggest_from_stock, days)
 
 
+class ProductMinor(BaseModel):
+    product: str
+    minor: bool = True
+
+
+@router.post("/products/minor")
+def product_minor(pm: ProductMinor):
+    return call(domain.set_product_minor, pm.product, pm.minor)
+
+
 @router.post("/products/category")
 def product_category(pc: ProductCategory):
     return call(domain.set_product_category, pc.product, pc.category)

@@ -1,6 +1,6 @@
 // Service worker: кэширует только статику (оболочку приложения). Ответы /api никогда не кэшируются.
-const CACHE = "kitchen-static-v14";
-const ASSETS = ["/", "/static/app.css?v=14", "/static/app.js?v=14", "/manifest.webmanifest",
+const CACHE = "kitchen-static-v15";
+const ASSETS = ["/", "/static/app.css?v=15", "/static/app.js?v=15", "/manifest.webmanifest",
   "/static/icons/icon-192.png", "/static/icons/icon-512.png", "/static/icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {

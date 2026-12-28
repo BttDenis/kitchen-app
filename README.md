@@ -51,7 +51,7 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
   путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
 - `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
-- Инструменты (47, включая list_cocktails/upsert_cocktail/cocktail_availability, list_events/get_event/add_event_dish, remove_from_plan, set_defrost, set_stock_deduction, get_queue, add_to_queue, remove_from_queue, move_in_queue, queue_to_plan, get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+- Инструменты (48, set_product_minor, включая list_cocktails/upsert_cocktail/cocktail_availability, list_events/get_event/add_event_dish, remove_from_plan, set_defrost, set_stock_deduction, get_queue, add_to_queue, remove_from_queue, move_in_queue, queue_to_plan, get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
   upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
   add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
 - `products.pack_qty` — сколько единиц продукта в одной банке/пачке («1 банка» шпрот = 160 г).

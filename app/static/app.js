@@ -129,16 +129,30 @@ function renderHome() {
       <div class="chips">${chips.map(c => `<button class="chip ${c === S.homeCat ? "on" : ""}" data-c="${esc(c)}">${S.icons[c] || ""} ${esc(c)}</button>`).join("")}</div>
     </div>
     ${checkN || soonN || missN ? `<p class="note" style="margin:0 0 10px">${soonN ? `⏳ Скоро испортится: ${soonN}. ` : ""}${missN ? `🛒 Нет дома, но нужно для плана: ${missN}. ` : ""}${checkN ? `🔎 Проверить: ${checkN} — количество может быть неточным.` : ""}</p>` : ""}
-    ${items.length ? `<div class="grid">${S.cats.map(c => c[0]).filter(c => groups[c]).map(c => `
-      <div class="card"><h3>${S.icons[c] || "📦"} ${esc(c)} <small>${groups[c].length}</small></h3>
-      ${groups[c].sort((a, b) => a.name.localeCompare(b.name, "ru")).map(rowHtml).join("")}</div>`).join("")}</div>`
+    ${items.length ? `<div class="grid">${S.cats.map(c => c[0]).filter(c => groups[c]).map(c => {
+      const all = groups[c].sort((a, b) => a.name.localeCompare(b.name, "ru"));
+      // второстепенные — под «Ещё N»; при поиске, «нет дома» и «скоро испортится» — всегда на виду
+      const minor = !q ? all.filter(i => i.minor && !i.missing && !i.spoils_soon) : [];
+      const main = all.filter(i => !minor.includes(i)), open = minorOpen().has(c);
+      return `<div class="card"><h3>${S.icons[c] || "📦"} ${esc(c)} <small>${all.length}</small></h3>
+      ${main.map(rowHtml).join("")}
+      ${minor.length ? `<button class="minor-tg" data-mc="${esc(c)}" aria-expanded="${open}">${open ? "▾ Свернуть" : "▸ Ещё " + minor.length}</button>
+        ${open ? `<div class="minor-rows">${minor.map(rowHtml).join("")}</div>` : ""}` : ""}</div>`;
+    }).join("")}</div>`
       : `<div class="empty">${S.stock.length ? "Ничего не нашлось" : "Запасов пока нет. Добавь продукт или запиши покупку."}</div>`}`;
   const hq = $("#hq", el);
   hq.oninput = () => { S.homeQ = hq.value; renderHome(); const n = $("#hq"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
   $$(".chip", el).forEach(b => b.onclick = () => { S.homeCat = b.dataset.c; renderHome(); });
   $("#add-prod", el).onclick = addProduct;
+  $$("[data-mc]", el).forEach(b => b.onclick = () => {
+    const s = minorOpen(); s.has(b.dataset.mc) ? s.delete(b.dataset.mc) : s.add(b.dataset.mc);
+    localStorage.setItem("minorOpen", JSON.stringify([...s])); renderHome();
+  });
   $$("[data-act]", el).forEach(b => b.onclick = () => stockAction(b.dataset.act, b.dataset.n));
 }
+
+// какие категории с раскрытым «Ещё N» — запоминается на этом устройстве
+function minorOpen() { try { return new Set(JSON.parse(localStorage.getItem("minorOpen") || "[]")); } catch { return new Set(); } }
 
 function rowHtml(i) {
   let tags = "";
@@ -181,6 +195,7 @@ async function stockAction(act, name) {
     <div class="form">
       <label class="full">Сколько есть на самом деле (${esc(i.unit)})<input name="qty" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.qty))}"></label>
       <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="soon" ${i.spoils_soon ? "checked" : ""}> Скоро испортится</label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="minor" ${i.minor ? "checked" : ""}> Второстепенный — прятать под «Ещё» в категории</label>
       ${i.presence ? "" : `<label>❄️ Из них в морозилке (${esc(i.unit)})<input name="frozen" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.frozen_qty || 0))}"></label>`}
       ${i.cat === "Хлеб" ? `<label class="full">Сколько дней хранится после покупки<input name="shelf" type="number" min="1" max="60" inputmode="numeric" value="${esc(i.shelf_days || "")}"></label>` : ""}
       <label class="full">Категория<select name="category">${S.cats.map(c => `<option ${c[0] === i.cat ? "selected" : ""}>${esc(c[0])}</option>`).join("")}</select></label>
@@ -198,6 +213,8 @@ async function stockAction(act, name) {
   else {
     const soon = res.get("soon") === "on";
     if (soon !== !!i.spoils_soon) await api("POST", "/stock/spoils", { product: name, value: soon });
+    const minor = res.get("minor") === "on";
+    if (minor !== !!i.minor) await api("POST", "/products/minor", { product: name, minor });
     const q = res.get("qty");
     if (q !== "" && (+q !== +i.qty || i.conf === "check")) r = await api("POST", "/stock/adjust", { product: name, qty: +q, reason: "поправлено вручную" });
     if (res.get("shelf") && +res.get("shelf") !== +i.shelf_days) await api("POST", "/products/shelf", { product: name, days: +res.get("shelf") });

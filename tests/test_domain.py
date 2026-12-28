@@ -182,3 +182,13 @@ def test_pack_qty_converts_can_to_grams(conn):
     assert d.current_qty(conn, d.find_product(conn, "Шпроты в масле")["id"]) == 320
     ing = d.get_recipe(conn, "Запеканка")["ingredients"][0]
     assert (ing["qty"], ing["unit"]) == ("1", "банка")
+
+
+def test_minor_flag_in_stock(conn):
+    d.create_product(conn, "Желатин", "г", "Мука и выпечка")
+    d.add_purchase(conn, "rewe", "2026-12-27", [{"name": "Желатин", "qty": 10, "unit": "г"}])
+    assert "minor" not in d.get_stock(conn)[0]
+    assert d.set_product_minor(conn, "желатин", True) == {"name": "Желатин", "minor": True}
+    assert d.get_stock(conn)[0]["minor"] is True
+    d.set_product_minor(conn, "Желатин", False)
+    assert "minor" not in d.get_stock(conn)[0]

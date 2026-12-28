@@ -165,3 +165,8 @@ textarea{font:inherit;padding:8px;border:1px solid var(--line);border-radius:10p
 .bar-low{margin-bottom:12px;border-left:3px solid var(--warn)}
 .bar-low ul{margin:0;padding-left:18px}
 @media (max-width:600px){ nav .lb{font-size:10px;letter-spacing:-.02em} }
+
+/* второстепенные продукты */
+.minor-tg{display:block;width:100%;margin-top:6px;padding:6px 2px;background:none;border:0;border-top:1px dashed var(--line);color:var(--muted);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.minor-tg:hover{color:var(--ink)}
+.minor-rows .row{opacity:.85}

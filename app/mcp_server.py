@@ -64,8 +64,16 @@ def get_stock(category: str | None = None) -> Any:
     spoils_soon/spoils_on — скоро испортится (у хлеба срок считается сам); non_food — хозтовары.
     category — фильтр по категории (часть названия, напр. «Молочка»).
     Поля: qty/unit, conf (exact|approx|check), presence (есть/нет, не считается), spoils_soon, expires;
-    frozen (all|part) и frozen_qty — сколько лежит в морозилке, defrost — как размораживать."""
+    frozen (all|part) и frozen_qty — сколько лежит в морозилке, defrost — как размораживать;
+    minor — второстепенный (в приложении спрятан под «Ещё» в своей категории)."""
     return _run(domain.get_stock, category)
+
+
+@mcp.tool()
+def set_product_minor(product: str, minor: bool = True) -> Any:
+    """Пометить продукт второстепенным (minor=true: желатин, красители, разрыхлитель, редкие специи — в «Дома»
+    прячется под «▸ Ещё N» своей категории) или вернуть в основные (minor=false). На покупки и план не влияет."""
+    return _run(domain.set_product_minor, product, minor)
 
 
 @mcp.tool()

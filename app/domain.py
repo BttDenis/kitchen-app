@@ -243,6 +243,13 @@ def set_product_category(conn, product: str, category: str) -> dict:
     return {"name": p["name"], "category": category}
 
 
+def set_product_minor(conn, product: str, minor: bool = True) -> dict:
+    """Второстепенный продукт (желатин, красители, редкие специи…) — в «Дома» под «Ещё N» своей категории."""
+    p = product_by_name(conn, product)
+    conn.execute("UPDATE products SET minor=? WHERE id=?", (1 if minor else 0, p["id"]))
+    return {"name": p["name"], "minor": bool(minor)}
+
+
 def merge_products(conn, src: str, dst: str) -> dict:
     """Сливает продукт src в dst: события, рецепты, покупки переходят на dst, имя src — в алиасы.
     Если dst нет — src просто переименовывается. История событий сохраняется (undo работает)."""
@@ -694,7 +701,7 @@ def _spoils(row, today: date) -> bool:
 def get_stock(conn, category: str | None = None, today: date | None = None, include_empty: bool = False) -> list[dict]:
     today = today or date.today()
     rows = conn.execute(
-        "SELECT p.name, p.category, p.track_mode, p.defrost, p.unit AS punit, p.id AS pid, p.shelf_days, p.defrost_days,"
+        "SELECT p.name, p.category, p.track_mode, p.defrost, p.unit AS punit, p.id AS pid, p.shelf_days, p.defrost_days, p.minor,"
         " COALESCE(c.is_food, 1) AS is_food, s.qty, s.unit, s.confidence, s.spoils_soon, s.expires, s.frozen_qty"
         " FROM products p LEFT JOIN stock s ON s.product_id = p.id LEFT JOIN categories c ON c.name = p.category"
         " ORDER BY p.category, p.name"
@@ -715,6 +722,8 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
                 "conf": r["confidence"]}
         if r["track_mode"] == "presence":
             item["presence"] = True
+        if r["minor"]:
+            item["minor"] = True
         fz = max(0.0, min(r["frozen_qty"] or 0, r["qty"]))
         if fz > 0:
             item["frozen_qty"] = fmt_qty(fz)
