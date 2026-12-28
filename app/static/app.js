@@ -163,6 +163,7 @@ function rowHtml(i) {
   else if (i.spoils_on) tags += `<span class="tag">годен до ${esc(fmt(i.spoils_on))}</span>`;
   if (i.missing) tags += `<span class="tag out">нет дома · нужно для плана: ${esc(i.needed_for[0].dish)}, ${esc(fmt(i.needed_for[0].date))}${i.needed_for.length > 1 ? ` и ещё ${i.needed_for.length - 1}` : ""}</span>`;
   if (i.conf === "check") tags += `<span class="tag check">проверить</span>`;
+  if (i.low) tags += `<span class="tag soon">заканчивается</span>`;
   if (i.frozen) tags += `<span class="tag frz" title="В морозилке">❄️${i.frozen === "part" ? " " + esc(num(i.frozen_qty)) + " " + esc(i.unit) : ""}</span>`;
   const n = esc(i.name);
   const ctl = i.presence
@@ -199,6 +200,8 @@ async function stockAction(act, name) {
       <label class="full">Сколько есть на самом деле (${esc(i.unit)})<input name="qty" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.qty))}"></label>
       <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="soon" ${i.spoils_soon ? "checked" : ""}> Скоро испортится</label>
       <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="minor" ${i.minor ? "checked" : ""}> Второстепенный — прятать под «Ещё» в категории</label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="staple" ${i.staple ? "checked" : ""}> 🔁 Базовый — расходуем без рецептов (закончился → в «Покупки»)</label>
+      ${i.staple ? `<label class="full">Хватает примерно на, дней (потом спросим «Ещё есть?»)<input name="lasts" type="number" min="1" max="365" inputmode="numeric" value="${esc(i.lasts_days || "")}" placeholder="по умолчанию"></label>` : ""}
       ${i.presence ? "" : `<label>❄️ Из них в морозилке (${esc(i.unit)})<input name="frozen" type="number" step="any" min="0" inputmode="decimal" value="${esc(num(i.frozen_qty || 0))}"></label>`}
       ${i.cat === "Хлеб" ? `<label class="full">Сколько дней хранится после покупки<input name="shelf" type="number" min="1" max="60" inputmode="numeric" value="${esc(i.shelf_days || "")}"></label>` : ""}
       <label class="full">Категория<select name="category">${S.cats.map(c => `<option ${c[0] === i.cat ? "selected" : ""}>${esc(c[0])}</option>`).join("")}</select></label>
@@ -207,15 +210,19 @@ async function stockAction(act, name) {
         ${Object.entries(DEFROST).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join("")}</select></label>
       ${i.presence ? `<label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="frozenall" ${i.frozen ? "checked" : ""}> ❄️ В морозилке</label>` : ""}
     </div>`, {
-    extra: `<button class="btn" value="out">Закончилось</button><button class="btn" value="waste">Выбросили</button>`,
+    extra: `<button class="btn" value="out">Закончилось</button>${i.low ? "" : `<button class="btn" value="low">Заканчивается</button>`}<button class="btn" value="waste">Выбросили</button>`,
   });
   if (!res || res === "cancel") return;
   let r;
-  if (res === "out") r = await api("POST", "/stock/adjust", { product: name, qty: 0, reason: "закончилось" });
+  if (res === "out") r = await api("POST", "/products/out", { product: name });
+  else if (res === "low") { await api("POST", "/products/low", { product: name, value: true }); toast(`${name}: заканчивается — добавлено в «Покупки»`); }
   else if (res === "waste") r = await api("POST", "/stock/adjust", { product: name, delta: -(+i.qty), kind: "waste", reason: "выбросили" });
   else {
     const soon = res.get("soon") === "on";
     if (soon !== !!i.spoils_soon) await api("POST", "/stock/spoils", { product: name, value: soon });
+    const staple = res.get("staple") === "on", lasts = res.get("lasts");
+    if (staple !== !!i.staple || (staple && lasts && +lasts !== +i.lasts_days))
+      await api("POST", "/products/staple", { product: name, staple, lasts_days: lasts ? +lasts : null });
     const minor = res.get("minor") === "on";
     if (minor !== !!i.minor) await api("POST", "/products/minor", { product: name, minor });
     const q = res.get("qty");

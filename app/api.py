@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from . import cocktails, consumption, db, domain, holidays, notifications, telegram
+from . import cocktails, consumption, db, domain, holidays, notifications, staples, telegram
 from .units import fmt_qty, norm_name
 
 
@@ -612,6 +612,37 @@ def intake_delete(intake_id: int):
         conn.execute("DELETE FROM intake WHERE id=?", (intake_id,))
         return {"ok": True}
     return call(fn)
+
+
+class StapleIn(BaseModel):
+    product: str
+    staple: bool = True
+    lasts_days: int | None = None
+
+
+@router.post("/products/staple")
+def product_staple(x: StapleIn):
+    return call(staples.set_staple, x.product, x.staple, x.lasts_days)
+
+
+class ProductFlag(BaseModel):
+    product: str
+    value: bool = True
+
+
+@router.post("/products/low")
+def product_low(x: ProductFlag):
+    return call(staples.mark_low, x.product, x.value)
+
+
+@router.post("/products/out")
+def product_out(x: ProductFlag, x_kitchen_user: str | None = Header(None)):
+    return call(staples.mark_out, x.product, created_by=_login(x_kitchen_user))
+
+
+@router.get("/staples")
+def staples_list():
+    return call(staples.staples)
 
 
 @router.get("/telegram")

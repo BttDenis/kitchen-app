@@ -94,7 +94,7 @@ def handle_message(conn, msg: dict) -> str | None:
 
 def due(conn, limit: int = 20) -> list[dict]:
     rows = conn.execute(
-        "SELECT o.id, o.user, l.chat_id, n.title, n.text, n.link FROM telegram_outbox o"
+        "SELECT o.id, o.user, l.chat_id, n.title, n.text, n.link, n.actions FROM telegram_outbox o"
         " JOIN telegram_links l ON l.user=o.user JOIN notifications n ON n.id=o.notification_id"
         " WHERE o.sent_at IS NULL AND o.tries < ? AND o.next_try_at <= datetime('now') ORDER BY o.id LIMIT ?",
         (MAX_TRIES, limit)).fetchall()
@@ -109,6 +109,28 @@ def render(item: dict) -> str:
     url = PUBLIC_URL + "/" + (f"#{item['link']}" if item.get("link") else "")
     out += f'\n\n<a href="{html.escape(url)}">Открыть в приложении</a>'
     return out
+
+
+def keyboard(item: dict) -> dict | None:
+    """Кнопки «Есть» / «Закончилось» для каждого продукта из уведомления «Ещё есть?»."""
+    acts = json.loads(item["actions"]) if item.get("actions") else []
+    if not acts:
+        return None
+    return {"inline_keyboard": [[{"text": f"✅ {a['name'][:24]}: есть", "callback_data": f"has:{a['product_id']}"},
+                                 {"text": "❌ Закончилось", "callback_data": f"out:{a['product_id']}"}] for a in acts[:10]]}
+
+
+def handle_callback(conn, cq: dict) -> str | None:
+    """Нажатие кнопки: только из привязанного личного чата."""
+    chat = ((cq.get("message") or {}).get("chat") or {})
+    if chat.get("type") != "private" or not conn.execute("SELECT 1 FROM telegram_links WHERE chat_id=?",
+                                                         (chat.get("id"),)).fetchone():
+        return None
+    action, _, pid = (cq.get("data") or "").partition(":")
+    if action not in ("has", "out") or not pid.isdigit():
+        return None
+    from . import staples
+    return staples.answer(conn, action, int(pid))
 
 
 def mark_sent(conn, outbox_id: int) -> None:

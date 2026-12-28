@@ -53,8 +53,11 @@ def flush() -> None:
         items = tg.due(conn)
     for it in items:
         try:
-            call("sendMessage", {"chat_id": it["chat_id"], "text": tg.render(it), "parse_mode": "HTML",
-                                 "disable_web_page_preview": True}, timeout=20)
+            msg = {"chat_id": it["chat_id"], "text": tg.render(it), "parse_mode": "HTML",
+                   "disable_web_page_preview": True}
+            if kb := tg.keyboard(it):
+                msg["reply_markup"] = kb
+            call("sendMessage", msg, timeout=20)
             with db.transaction() as conn:
                 tg.mark_sent(conn, it["id"])
         except RuntimeError as e:
@@ -77,8 +80,18 @@ def main() -> None:
             flush()
             with db.transaction() as conn:
                 off = get_offset(conn)
-            updates = call("getUpdates", {"offset": off, "timeout": 15, "allowed_updates": ["message"]}, timeout=30)
+            updates = call("getUpdates", {"offset": off, "timeout": 15,
+                                          "allowed_updates": ["message", "callback_query"]}, timeout=30)
             for u in updates:
+                if cq := u.get("callback_query"):
+                    with db.transaction() as conn:
+                        text = tg.handle_callback(conn, cq)
+                        set_offset(conn, u["update_id"] + 1)
+                    try:
+                        call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": text or ""}, timeout=20)
+                    except RuntimeError as e:
+                        log("callback answer failed:", e)
+                    continue
                 with db.transaction() as conn:
                     reply = tg.handle_message(conn, u.get("message") or {})
                     set_offset(conn, u["update_id"] + 1)

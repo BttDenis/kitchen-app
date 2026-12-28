@@ -62,6 +62,9 @@ def send(conn, today: date | None = None) -> dict | None:
 
 if __name__ == "__main__":
     db.migrate()
+    from . import staples
     with db.transaction() as c:
         r = send(c)
-    print("digest:", "nothing to send" if r is None else ("duplicate" if r.get("duplicate") else f"sent #{r['id']}"))
+        s = staples.send_alerts(c)
+    show = lambda x: "nothing to send" if x is None else ("duplicate" if x.get("duplicate") else f"sent #{x['id']}")  # noqa: E731
+    print("digest:", show(r), "| staples:", show(s))

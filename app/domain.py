@@ -573,6 +573,7 @@ def add_purchase(conn, store: str | None, date_: str, lines: list[dict], source:
                        note=store)
     for pid, conf in touched.items():
         recompute_stock(conn, pid, confidence=conf)
+        conn.execute("UPDATE products SET low=0 WHERE id=?", (pid,))     # купили — уже не «заканчивается»
     return {"event_id": eid, "lines": result, **({"receipt_id": str(receipt_id).strip()} if receipt_id else {})}
 
 
@@ -600,6 +601,7 @@ def add_found_stock(conn, name: str, qty: float | None = None, unit: str | None 
     eid = create_event(conn, "photo_audit", date.today().isoformat(), [(p["id"], q, p["unit"])], "audit:found",
                        created_by, note=note or "нашлось дома")
     recompute_stock(conn, p["id"], confidence=confidence)
+    conn.execute("UPDATE products SET low=0 WHERE id=?", (p["id"],))
     return {"event_id": eid, "name": p["name"], "new": created, "added": fmt_qty(q),
             "qty": fmt_qty(current_qty(conn, p["id"])), "unit": p["unit"], "category": p["category"],
             "confidence": confidence}
@@ -779,6 +781,7 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
     today = today or date.today()
     rows = conn.execute(
         "SELECT p.name, p.category, p.track_mode, p.defrost, p.unit AS punit, p.id AS pid, p.shelf_days, p.defrost_days, p.minor,"
+        " p.staple, p.low, p.lasts_days,"
         " COALESCE(c.is_food, 1) AS is_food, s.qty, s.unit, s.confidence, s.spoils_soon, s.expires, s.frozen_qty"
         " FROM products p LEFT JOIN stock s ON s.product_id = p.id LEFT JOIN categories c ON c.name = p.category"
         " ORDER BY p.category, p.name"
@@ -801,6 +804,11 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
             item["presence"] = True
         if r["minor"]:
             item["minor"] = True
+        if r["staple"]:
+            item["staple"] = True
+            item["lasts_days"] = r["lasts_days"]
+        if r["low"]:
+            item["low"] = True
         fz = max(0.0, min(r["frozen_qty"] or 0, r["qty"]))
         if fz > 0:
             item["frozen_qty"] = fmt_qty(fz)
@@ -1274,6 +1282,9 @@ def shopping_list(conn, days: int = 7, today: date | None = None) -> dict:
                 continue
             item["need"] = "; ".join(x for x in t["texts"] if x) or None
         items.append(item)
+    from . import staples           # базовые: закончились / «заканчивается» — в покупки и без плана
+    have_names = {i["name"] for i in items}
+    items += [s for s in staples.shopping_items(conn) if s["name"] not in have_names]
     extra = [{"name": r["name"], **({"qty": r["qty_text"] or fmt_qty(r["qty"])} if (r["qty_text"] or r["qty"]) else {}),
               **({"unit": r["unit"]} if r["unit"] else {})}
              for r in conn.execute("SELECT * FROM shopping_extra WHERE done=0 ORDER BY id")]

@@ -1,6 +1,8 @@
 """Центр уведомлений: общий список, отметка «прочитано» своя у каждого логина (denis / lana)."""
 from __future__ import annotations
 
+import json
+
 USERS = ("denis", "lana")
 LINKS = {"home", "plan", "book", "shop", "bar", "fest", "nutr"}
 PERSON_LOGIN = {"денис": "denis", "лана": "lana"}
@@ -17,13 +19,16 @@ def _user(user: str | None) -> str:
 def _row(r, read: bool | None = None) -> dict:
     out = {"id": r["id"], "title": r["title"], "text": r["text"], "kind": r["kind"], "link": r["link"],
            "created_at": r["created_at"]}
+    if r["actions"]:
+        out["actions"] = json.loads(r["actions"])
     if read is not None:
         out["read"] = read
     return out
 
 
 def add_notification(conn, title: str, text: str | None = None, kind: str | None = None, link: str | None = None,
-                     dedupe_key: str | None = None, created_by: str | None = None) -> dict:
+                     dedupe_key: str | None = None, created_by: str | None = None,
+                     actions: list[dict] | None = None) -> dict:
     title = (title or "").strip()
     if not title:
         raise ValueError("Нужен заголовок")
@@ -34,8 +39,9 @@ def add_notification(conn, title: str, text: str | None = None, kind: str | None
         old = conn.execute("SELECT * FROM notifications WHERE dedupe_key=?", (dedupe_key,)).fetchone()
         if old:
             return {**_row(old), "duplicate": True}
-    cur = conn.execute("INSERT INTO notifications(title, text, kind, link, dedupe_key, created_by) VALUES (?,?,?,?,?,?)",
-                       (title, text, (kind or "info").strip(), link, dedupe_key or None, created_by))
+    cur = conn.execute("INSERT INTO notifications(title, text, kind, link, dedupe_key, created_by, actions)"
+                       " VALUES (?,?,?,?,?,?,?)", (title, text, (kind or "info").strip(), link, dedupe_key or None,
+                                                   created_by, json.dumps(actions, ensure_ascii=False) if actions else None))
     from . import telegram          # привязанным — в Telegram (очередь; ошибки отправки уведомлению не мешают)
     sent_to = telegram.enqueue(conn, cur.lastrowid)
     return {**_row(conn.execute("SELECT * FROM notifications WHERE id=?", (cur.lastrowid,)).fetchone()),

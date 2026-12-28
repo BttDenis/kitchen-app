@@ -13,7 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import cocktails, consumption, db, domain, holidays, notifications, telegram
+from . import cocktails, consumption, db, domain, holidays, notifications, staples, telegram
 
 INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
@@ -154,6 +154,32 @@ def add_notification(title: str, text: str | None = None, kind: str | None = Non
     dedupe_key — если уведомление с таким ключом уже есть, новое не создаётся (duplicate=true),
     напр. "receipt:REWE-123" или "spoil:2026-12-28:молоко"."""
     return _run(notifications.add_notification, title, text, kind, link, dedupe_key, created_by="mcp")
+
+
+@mcp.tool()
+def set_product_staple(product: str, staple: bool = True, lasts_days: int | None = None) -> Any:
+    """Базовый продукт (мёд, масло, соль, чай, яйца…) — расходуется без рецептов. Закончившийся или
+    «заканчивается» сам попадает в «Покупки»; lasts_days — «хватает примерно на N дней» (потом вопрос «Ещё есть?»)."""
+    return _run(staples.set_staple, product, staple, lasts_days)
+
+
+@mcp.tool()
+def mark_out(product: str) -> Any:
+    """Закончилось: остаток 0 (точно); базовый продукт попадает в «Покупки». Отмена — undo_event(event_id)."""
+    return _run(staples.mark_out, product, created_by="mcp")
+
+
+@mcp.tool()
+def mark_low(product: str, low: bool = True) -> Any:
+    """Заканчивается (ещё есть, но пора купить) — продукт попадает в «Покупки»; покупка снимает отметку."""
+    return _run(staples.mark_low, product, low)
+
+
+@mcp.tool()
+def list_staples() -> Any:
+    """Базовые продукты: остаток, state (ok | low | out | check — пора спросить «Ещё есть?»), хватает на N дней,
+    с какого дня считается (since) и когда спросить (check_on)."""
+    return _run(staples.staples)
 
 
 @mcp.tool()
