@@ -68,7 +68,10 @@ function toast(msg, undo) {
 /** Диалог-форма. html — содержимое; resolve(FormData | null). */
 function dialog(html, { ok = "Сохранить", extra = "" } = {}) {
   const dlg = $("#dlg"), form = $("#dlg-form");
-  form.innerHTML = html + `<div class="acts">${extra}<button class="btn" value="cancel" formnovalidate>Отмена</button>
+  // шапка и кнопки всегда видны, прокручивается только середина
+  const m = html.match(/^\s*(<h3[\s\S]*?<\/h3>)/);
+  form.innerHTML = `<div class="dlg-head">${m ? m[1] : ""}</div><div class="dlg-body">${m ? html.slice(m[0].length) : html}</div>
+    <div class="acts">${extra}<button class="btn" value="cancel" formnovalidate>Отмена</button>
     <button class="btn pri" value="ok">${esc(ok)}</button></div>`;
   return new Promise(res => {
     dlg.onclose = () => res(dlg.returnValue === "ok" ? new FormData(form) : (dlg.returnValue || null));
