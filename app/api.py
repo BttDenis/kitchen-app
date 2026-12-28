@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from . import cocktails, db, domain, holidays, notifications
+from . import cocktails, consumption, db, domain, holidays, notifications
 from .units import fmt_qty, norm_name
 
 
@@ -604,9 +604,36 @@ def intake_add(x: IntakeIn):
 @router.delete("/intake/{intake_id}")
 def intake_delete(intake_id: int):
     def fn(conn):
+        row = conn.execute("SELECT i.event_id, e.source, e.undone_at FROM intake i LEFT JOIN events e ON e.id=i.event_id"
+                           " WHERE i.id=?", (intake_id,)).fetchone()
+        if row and row["source"] and row["source"].startswith("eat:") and not row["undone_at"]:
+            # запись из «Съели»: отменяем целиком — КБЖУ у всех и списание из запасов
+            return {"ok": True, "undone": domain.undo_event(conn, row["event_id"])}
         conn.execute("DELETE FROM intake WHERE id=?", (intake_id,))
         return {"ok": True}
     return call(fn)
+
+
+@router.get("/consume/options")
+def consume_options():
+    return call(consumption.options)
+
+
+class ConsumeIn(BaseModel):
+    item_type: str
+    item: str
+    persons: str | list[str] | dict[str, float] | None = None
+    amount: float | None = None
+    unit: str | None = None
+    date: str | None = None
+    nutrition: dict | None = None
+    extras: list[str] | None = None
+
+
+@router.post("/consume")
+def consume(x: ConsumeIn, x_kitchen_user: str | None = Header(None)):
+    return call(consumption.log_consumption, x.item_type, x.item, x.persons, x.amount, x.unit, x.date, x.nutrition,
+                x.extras, created_by=_login(x_kitchen_user))
 
 
 # для отладки фронтенда: всё одним запросом

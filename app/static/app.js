@@ -515,7 +515,7 @@ function renderBar() {
         ${c.steps.length ? `<ol class="steps">${c.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
         ${c.garnish ? `<div class="note">Украшение: ${esc(c.garnish)}</div>` : ""}
         ${c.note ? `<div class="fest-note">${esc(c.note)}</div>` : ""}</details>
-      <div class="acts" style="margin-top:8px"><button class="btn sm" data-ce="${c.id}">Изменить</button>
+      <div class="acts" style="margin-top:8px"><button class="btn sm pri" data-cd="${c.id}">🥂 Выпили</button><button class="btn sm" data-ce="${c.id}">Изменить</button>
         <button class="btn icon sm ghost" data-cx="${c.id}" aria-label="Удалить коктейль ${esc(c.name)}">✕</button></div></div>`;
   el.innerHTML = `<div class="toolbar"><button class="btn pri" id="bar-add">＋ Коктейль</button>
       <span class="note">Можно сделать: ${sum.can_make.length} из ${sum.total}</span></div>
@@ -523,9 +523,10 @@ function renderBar() {
     ${S.bar.length ? BAR_GROUPS.filter(([g]) => S.bar.some(c => c.group === g)).map(([g, ic]) => `<h2>${ic} ${esc(g)} <span class="note">${S.bar.filter(c => c.group === g).length}</span></h2>
       <div class="grid">${S.bar.filter(c => c.group === g).map(card).join("")}</div>`).join("")
       : `<div class="empty">Коктейлей пока нет.</div>`}
-    <p class="note">Коктейли не попадают в «Покупки» и ничего не списывают. «Заканчивается» — остатка меньше чем на 2 порции.</p>`;
+    <p class="note">Коктейли не попадают в «Покупки». «🥂 Выпили» списывает напитки (если списание включено) и пишет в «Питание». «Заканчивается» — остатка меньше чем на 2 порции.</p>`;
   $("#bar-add", el).onclick = () => barEdit();
   $$("[data-ce]", el).forEach(b => b.onclick = () => barEdit(S.bar.find(c => c.id === +b.dataset.ce)));
+  $$("[data-cd]", el).forEach(b => b.onclick = () => eatDialog("cocktail:" + b.dataset.cd));
   $$("[data-cx]", el).forEach(b => b.onclick = async () => {
     const r = await api("DELETE", `/cocktails/${b.dataset.cx}`);
     await loadBar();
@@ -722,7 +723,8 @@ function renderNutr(p, rows) {
       <div style="margin-top:10px">${dayRows.length ? dayRows.map(r => `<div class="intake"><div class="nm">${esc(r.what)}${r.servings ? ` <span class="note">· ${esc(r.servings)} порц.</span>` : ""}${r.auto ? ` <span class="tag ok">из плана</span>` : ""}
           <div class="note">${r.kcal != null ? num(r.kcal) + " ккал · Б " + num(r.p) + " · Ж " + num(r.f) + " · У " + num(r.c) : "без КБЖУ"}</div></div>
           <button class="btn icon sm ghost" data-di="${r.id}" aria-label="Удалить">✕</button></div>`).join("") : `<div class="note">За этот день ничего не записано. Блюда из плана добавляются сами, когда нажимаешь «Приготовили».</div>`}</div>
-      <div class="acts" style="margin-top:10px"><button class="btn sm pri" id="add-intake">＋ Что ещё съел(а)</button></div>
+      <div class="acts" style="margin-top:10px"><button class="btn sm pri" id="eat">🍽 Съели / выпили</button>
+        <button class="btn sm" id="add-intake">＋ Своё КБЖУ</button></div>
     </div>
     <h2>${MONTHS_NOM[pdm.getMonth()]} ${pdm.getFullYear()} <span class="note">· в среднем за день, ${nDays} дн. с записями</span></h2>
     ${nDays ? `<div class="card"><div class="ngrid">${NUTR.map(([k, l, u]) => `<div><b>${l}</b>${bar(avg[k], p[k], u)}</div>`).join("")}</div></div>
@@ -737,6 +739,7 @@ function renderNutr(p, rows) {
   $$("[data-di]", el).forEach(b => b.onclick = async () => { await api("DELETE", `/intake/${b.dataset.di}`); toast("Удалено"); loadNutr(); });
   $("#edit-person", el).onclick = () => editPerson(p);
   $("#add-intake", el).onclick = () => addIntake(p);
+  $("#eat", el).onclick = () => eatDialog();
 }
 
 async function editPerson(p) {
@@ -749,6 +752,65 @@ async function editPerson(p) {
   await api("PUT", `/people/${p.id}`, body);
   toast("Сохранено");
   loadNutr();
+}
+
+/* «Съели / выпили»: рецепт, коктейль, блюдо праздника, продукт или своя еда.
+   Списывает из запасов (если списание включено) и пишет КБЖУ; «Отменить» возвращает обе части. */
+async function eatDialog(preset) {
+  const o = await api("GET", "/consume/options");
+  if (!S.people.length) S.people = await api("GET", "/people");
+  const me = S.people.find(x => x.id === S.person) || S.people[0];
+  const opt = (v, t) => `<option value="${esc(v)}" ${v === preset ? "selected" : ""}>${esc(t)}</option>`;
+  const grp = (l, items) => items.length ? `<optgroup label="${l}">${items.join("")}</optgroup>` : "";
+  const res = dialog(`<h3>🍽 Съели / выпили</h3><div class="form">
+    <label class="full">Что<select name="item" required><option value="">— выбери —</option>
+      ${grp("Рецепты", o.recipes.map(r => opt("recipe:" + r.id, r.name)))}
+      ${grp("Коктейли", o.cocktails.map(c => opt("cocktail:" + c.id, "🍸 " + c.name)))}
+      ${grp("Праздник", o.holiday.map(h => opt("holiday_dish:" + h.id, "🎄 " + h.name)))}
+      ${grp("Продукты из запасов", o.products.map(p => opt("product:" + p.name, p.name)))}
+      <optgroup label="Другое">${opt("food:", "Другая еда — ввести КБЖУ")}</optgroup></select></label>
+    <label class="full eat-food" hidden>Название<input name="what" placeholder="Например: шаурма в кафе"></label>
+    <label>Сколько<span class="eat-amt"><input name="amount" type="number" step="any" min="0" inputmode="decimal" value="1"><span class="note eat-unit">порц.</span></span></label>
+    <label>Кто<select name="who">${S.people.map(x => `<option value="${esc(x.name)}" ${x.id === me?.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}
+      <option value="оба">Оба поровну</option><option value="split">Оба — своё деление</option></select></label>
+    <div class="full eat-split" hidden><span class="note">Доли (например 2 и 1 — две трети и треть):</span>
+      <div class="form">${S.people.map(x => `<label>${esc(x.name)}<input name="share:${esc(x.name)}" type="number" step="any" min="0" inputmode="decimal" value="1"></label>`).join("")}</div></div>
+    <div class="full eat-extras" hidden></div>
+    <label class="full">Дата<input name="date" type="date" required value="${esc(S.nutrDate || today())}"></label>
+    <details class="full eat-kbju"><summary class="note">КБЖУ вручную (на всё количество)</summary><div class="form" style="margin-top:6px">
+      ${NUTR.map(([k, l, u]) => `<label>${l}, ${u}<input name="n:${k}" type="number" step="any" min="0" inputmode="decimal"></label>`).join("")}</div></details>
+    <p class="note full">Продукты спишутся из запасов, если списание включено. Отменить можно сразу или крестиком в «Питании».</p></div>`,
+    { ok: "Записать" });
+  // форма уже в DOM — подстраиваем поля под выбранное
+  const f = $("#dlg-form"), fi = f.elements.namedItem("item"), who = f.elements.namedItem("who");
+  const sync = () => {
+    const [t, id] = (fi.value || ":").split(/:(.*)/s);
+    const unit = { recipe: "порц.", holiday_dish: "порц.", cocktail: "бокал", food: "порц." }[t] || (o.products.find(p => p.name === id)?.unit || "");
+    $(".eat-unit", f).textContent = unit;
+    $(".eat-food", f).hidden = t !== "food";
+    $(".eat-split", f).hidden = who.value !== "split";
+    $(".eat-kbju", f).open = t === "food";
+    const c = t === "cocktail" && o.cocktails.find(x => x.id === +id);
+    const ex = $(".eat-extras", f);
+    ex.hidden = !(c && c.extras.length);
+    ex.innerHTML = c && c.extras.length ? `<span class="note">Добавки, которые использовали (спишутся только они):</span>
+      ${c.extras.map(e => `<label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input type="checkbox" name="extra" value="${esc(e)}"> ${esc(e)}</label>`).join("")}` : "";
+  };
+  fi.onchange = sync; who.onchange = () => { $(".eat-split", f).hidden = who.value !== "split"; }; sync();
+  const r = await res;
+  if (!(r instanceof FormData)) return;
+  const [t, id] = r.get("item").split(/:(.*)/s);
+  const nutrition = {};
+  NUTR.forEach(([k]) => { const v = r.get("n:" + k); if (v !== "" && v != null) nutrition[k] = +v; });
+  let persons = r.get("who");
+  if (persons === "split") { persons = {}; S.people.forEach(x => persons[x.name] = +(r.get("share:" + x.name) || 0)); }
+  const out = await api("POST", "/consume", { item_type: t, item: t === "food" ? (r.get("what") || "Еда") : id, persons,
+    amount: +r.get("amount") || 1, unit: t === "product" ? (o.products.find(p => p.name === id)?.unit || null) : null,
+    date: r.get("date"), nutrition: Object.keys(nutrition).length ? nutrition : null, extras: r.getAll("extra") });
+  const miss = out.not_deducted.length ? ` · не хватило: ${out.not_deducted.map(x => x.name).join(", ")}` : "";
+  toast(`Записано: ${out.what}${out.stock_deduction && out.deducted.length ? " · списано " + out.deducted.length : ""}${miss}`,
+    () => undoEvent(out.event_id, () => LOADERS[currentTab()]()));
+  LOADERS[currentTab()]();
 }
 
 async function addIntake(p) {

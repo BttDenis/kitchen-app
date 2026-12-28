@@ -191,3 +191,9 @@ ul.notes .nt{all:unset;box-sizing:border-box;display:flex;flex-direction:column;
 ul.notes li.new .nt::before{content:"";position:absolute;left:2px;top:16px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 ul.notes li:not(.new) b{font-weight:500;color:var(--muted)}
 ul.notes .nt:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* «Съели» */
+.eat-amt{display:flex;align-items:center;gap:8px}
+.eat-amt input{flex:1}
+.eat-extras,.eat-split{display:flex;flex-direction:column;gap:6px}
+.eat-extras[hidden],.eat-split[hidden],.eat-food[hidden]{display:none}

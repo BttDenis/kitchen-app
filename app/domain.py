@@ -272,6 +272,14 @@ def set_targets(conn, person: str, **vals) -> dict:
     return get_targets(conn, p["name"])[0]
 
 
+def set_never_buy(conn, product: str, value: bool = True) -> dict:
+    """Не покупать (вода из-под крана): не попадает в «Покупки» и «нет дома»; списание не нужно — presence."""
+    p = product_by_name(conn, product)
+    conn.execute("UPDATE products SET never_buy=?, track_mode=CASE WHEN ? THEN 'presence' ELSE track_mode END"
+                 " WHERE id=?", (int(bool(value)), int(bool(value)), p["id"]))
+    return {"name": p["name"], "never_buy": bool(value)}
+
+
 def set_product_minor(conn, product: str, minor: bool = True) -> dict:
     """Второстепенный продукт (желатин, красители, редкие специи…) — в «Дома» под «Ещё N» своей категории."""
     p = product_by_name(conn, product)
@@ -817,12 +825,13 @@ def plan_needs_missing(conn, today: date | None = None) -> dict[int, list[dict]]
     today = today or date.today()
     out: dict[int, list[dict]] = {}
     stock = {r[0]: r[1] for r in conn.execute("SELECT product_id, qty FROM stock")}
+    never = {r[0] for r in conn.execute("SELECT id FROM products WHERE never_buy=1")}
     for pl in conn.execute("SELECT pl.*, r.name AS rname, r.servings AS rservings FROM plan pl"
                            " JOIN recipes r ON r.id=pl.recipe_id WHERE pl.status='planned' AND pl.date>=?"
                            " ORDER BY pl.date", (today.isoformat(),)).fetchall():
         factor = (pl["servings"] or pl["rservings"]) / (pl["rservings"] or 1)
         for pid in _recipe_needs(conn, pl["recipe_id"], factor):
-            if (stock.get(pid) or 0) <= 1e-9:
+            if (stock.get(pid) or 0) <= 1e-9 and pid not in never:
                 lst = out.setdefault(pid, [])
                 if not any(x["dish"] == pl["rname"] and x["date"] == pl["date"] for x in lst):
                     lst.append({"dish": pl["rname"], "date": pl["date"]})
@@ -1243,8 +1252,9 @@ def shopping_list(conn, days: int = 7, today: date | None = None) -> dict:
             if flag:
                 t["flags"].add(flag)
     items = []
+    never = {r[0] for r in conn.execute("SELECT id FROM products WHERE never_buy=1")}
     for pid, t in total.items():
-        if "есть" in t["flags"] and "купить" not in t["flags"]:
+        if pid in never or ("есть" in t["flags"] and "купить" not in t["flags"]):
             continue
         have = current_qty(conn, pid)
         item = {"name": t["name"], "for": sorted(set(t["for"]))}

@@ -13,7 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import cocktails, db, domain, holidays, notifications
+from . import cocktails, consumption, db, domain, holidays, notifications
 
 INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
@@ -123,6 +123,27 @@ def adjust_stock(product: str, qty: float | None = None, delta: float | None = N
     approx)."""
     return _run(domain.adjust_stock, product, qty=qty, delta=delta, unit=unit, reason=reason, kind=kind,
                 created_by="mcp", confidence=confidence)
+
+
+@mcp.tool()
+def log_consumption(item_type: str, item: str, persons: Any = "оба", amount: float | None = None,
+                    unit: str | None = None, date: str | None = None, nutrition: dict | None = None,
+                    extras: list[str] | None = None) -> Any:
+    """Съели / выпили. item_type: recipe (item — название или id) | cocktail | holiday_dish (id блюда праздника) |
+    product (продукт из запасов) | food (незнакомая еда, напр. по фото — только КБЖУ, без списания).
+    persons: "Денис" | "Лана" | "оба" | {"Денис": 2, "Лана": 1} (доли). amount: порции / бокалы / г, мл, шт продукта.
+    nutrition: {kcal, p, f, c, fiber} на всё количество — обязательно для food, для остального переопределяет расчёт.
+    extras (для коктейля): необязательные добавки, которые использовали, — только они списываются.
+    Списание из запасов — только если settings.stock_deduction=true; в минус не уходит (не хватило → «проверить»).
+    Отмена: undo_event(event_id) возвращает и запасы, и КБЖУ."""
+    return _run(consumption.log_consumption, item_type, item, persons, amount, unit, date or _today(), nutrition,
+                extras, created_by="mcp")
+
+
+@mcp.tool()
+def set_never_buy(product: str, value: bool = True) -> Any:
+    """«Не покупать» (вода из-под крана и т. п.): продукт не попадает в «Покупки» и в «нет дома»."""
+    return _run(domain.set_never_buy, product, value)
 
 
 @mcp.tool()
