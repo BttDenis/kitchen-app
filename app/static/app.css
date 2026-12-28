@@ -197,3 +197,5 @@ ul.notes .nt:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .eat-amt input{flex:1}
 .eat-extras,.eat-split{display:flex;flex-direction:column;gap:6px}
 .eat-extras[hidden],.eat-split[hidden],.eat-food[hidden]{display:none}
+
+.tg-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)}

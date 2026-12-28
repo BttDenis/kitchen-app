@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from . import cocktails, consumption, db, domain, holidays, notifications
+from . import cocktails, consumption, db, domain, holidays, notifications, telegram
 from .units import fmt_qty, norm_name
 
 
@@ -612,6 +612,21 @@ def intake_delete(intake_id: int):
         conn.execute("DELETE FROM intake WHERE id=?", (intake_id,))
         return {"ok": True}
     return call(fn)
+
+
+@router.get("/telegram")
+def telegram_status(x_kitchen_user: str | None = Header(None)):
+    return call(telegram.status, _login(x_kitchen_user))
+
+
+@router.post("/telegram/link")
+def telegram_link(x_kitchen_user: str | None = Header(None)):
+    return call(telegram.make_link_code, _login(x_kitchen_user))
+
+
+@router.delete("/telegram/link")
+def telegram_unlink(x_kitchen_user: str | None = Header(None)):
+    return call(telegram.unlink, _login(x_kitchen_user))
 
 
 @router.get("/consume/options")

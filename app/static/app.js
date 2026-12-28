@@ -922,11 +922,30 @@ async function openBell() {
       <button type="button" class="nt" data-nid="${n.id}" data-link="${esc(n.link || "")}">
         <b>${esc(n.title)}</b>${n.text ? `<span class="note">${esc(n.text)}</span>` : ""}
         <span class="note">${esc(when(n.created_at))}${n.link ? " · → " + esc(BELL_TAB[n.link] || n.link) : ""}</span></button></li>`).join("")}</ul>`
-    : `<p class="note">Уведомлений пока нет.</p>`}`, { ok: "Закрыть", cancel: false, extra: r.unread ? `<button class="btn" value="readall">Прочитать всё</button>` : "" });
+    : `<p class="note">Уведомлений пока нет.</p>`}
+    <div class="tg-row" id="tg-row"><span class="note">Telegram…</span></div>`, { ok: "Закрыть", cancel: false, extra: r.unread ? `<button class="btn" value="readall">Прочитать всё</button>` : "" });
+  tgRow();
   if (res === "readall") await api("POST", "/notifications/read", {});
   bellCount();
 }
 $("#bell").onclick = openBell;
+// Telegram: привязка по одноразовой ссылке (10 минут), отключение
+async function tgRow() {
+  const el = $("#tg-row");
+  if (!el) return;
+  const s = await api("GET", "/telegram").catch(() => null);
+  if (!s || !s.bot) { el.innerHTML = `<span class="note">Telegram-бот ещё не настроен.</span>`; return; }
+  el.innerHTML = s.me.linked
+    ? `<span class="note">✈️ Уведомления приходят в Telegram (@${esc(s.bot)})</span><button type="button" class="btn sm" id="tg-off">Отключить Telegram</button>`
+    : `<button type="button" class="btn sm" id="tg-on">✈️ Подключить Telegram</button>`;
+  const on = $("#tg-on", el), off = $("#tg-off", el);
+  if (off) off.onclick = async () => { await api("DELETE", "/telegram/link"); toast("Telegram отключён"); tgRow(); };
+  if (on) on.onclick = async () => {
+    const l = await api("POST", "/telegram/link");
+    el.innerHTML = `<a class="btn sm pri" href="${esc(l.url)}" target="_blank" rel="noopener">Открыть @${esc(l.bot)} и нажать «Start»</a>
+      <span class="note">Ссылка одноразовая и действует ${l.expires_min} минут. Потом открой 🔔 снова — здесь будет «подключено».</span>`;
+  };
+}
 document.addEventListener("click", async e => {
   const b = e.target.closest("#dlg .nt");
   if (!b) return;

@@ -1,0 +1,9 @@
+[Unit]
+Description=Kitchen evening digest at 19:53 Berlin (gap between karting scans at :40 and :00)
+
+[Timer]
+OnCalendar=*-*-* 19:53:00 Europe/Berlin
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,29 @@
+[Unit]
+Description=Kitchen Telegram notifications bot (long polling)
+After=network-online.target
+Wants=network-online.target
+# без токена не запускается: ssh -t root@46.101.183.73 kitchen-set-telegram-token
+ConditionPathExists=/etc/kitchen/telegram.env
+
+[Service]
+Type=simple
+User=kitchen
+Group=kitchen
+WorkingDirectory=/home/kitchen/app
+Environment=KITCHEN_DB=/home/kitchen/data/kitchen.db
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/kitchen/telegram.env
+ExecStart=/home/kitchen/app/venv/bin/python -m app.telegram_bot
+Restart=always
+RestartSec=30
+MemoryMax=60M
+CPUWeight=20
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/kitchen/data
+
+[Install]
+WantedBy=multi-user.target

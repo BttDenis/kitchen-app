@@ -13,7 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import cocktails, consumption, db, domain, holidays, notifications
+from . import cocktails, consumption, db, domain, holidays, notifications, telegram
 
 INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
@@ -154,6 +154,13 @@ def add_notification(title: str, text: str | None = None, kind: str | None = Non
     dedupe_key — если уведомление с таким ключом уже есть, новое не создаётся (duplicate=true),
     напр. "receipt:REWE-123" или "spoil:2026-12-28:молоко"."""
     return _run(notifications.add_notification, title, text, kind, link, dedupe_key, created_by="mcp")
+
+
+@mcp.tool()
+def telegram_status() -> Any:
+    """Telegram-бот уведомлений: имя бота, кто из denis/lana привязан (без chat_id), сколько в очереди и с ошибкой.
+    Привязка — только самим человеком в приложении: 🔔 → «Подключить Telegram»."""
+    return _run(telegram.status)
 
 
 @mcp.tool()

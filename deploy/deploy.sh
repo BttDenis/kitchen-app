@@ -30,11 +30,16 @@ ssh "$HOST" 'set -e
   venv/bin/pip install --quiet --upgrade pip
   venv/bin/pip install --quiet -r requirements.txt
   install -d -o kitchen -g kitchen -m 750 /home/kitchen/data /home/kitchen/backups
-  install -m 644 deploy/kitchen.service deploy/kitchen-backup.service deploy/kitchen-backup.timer /etc/systemd/system/
+  install -m 644 deploy/kitchen.service deploy/kitchen-backup.service deploy/kitchen-backup.timer \
+    deploy/kitchen-evening.service deploy/kitchen-evening.timer deploy/kitchen-telegram.service /etc/systemd/system/
+  install -m 755 deploy/kitchen-set-password.sh /usr/local/sbin/kitchen-set-password
+  install -m 755 deploy/kitchen-set-telegram-token.sh /usr/local/sbin/kitchen-set-telegram-token
   systemctl daemon-reload
-  systemctl enable --now kitchen-backup.timer
-  systemctl enable kitchen.service
+  systemctl enable --now kitchen-backup.timer kitchen-evening.timer
+  systemctl enable kitchen.service kitchen-telegram.service
   systemctl restart kitchen.service
+  # бот запускается, только когда задан токен (ConditionPathExists)
+  systemctl restart kitchen-telegram.service || true
 
   systemctl is-active kitchen.service
   curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8100/health; echo'

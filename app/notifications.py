@@ -36,8 +36,10 @@ def add_notification(conn, title: str, text: str | None = None, kind: str | None
             return {**_row(old), "duplicate": True}
     cur = conn.execute("INSERT INTO notifications(title, text, kind, link, dedupe_key, created_by) VALUES (?,?,?,?,?,?)",
                        (title, text, (kind or "info").strip(), link, dedupe_key or None, created_by))
+    from . import telegram          # привязанным — в Telegram (очередь; ошибки отправки уведомлению не мешают)
+    sent_to = telegram.enqueue(conn, cur.lastrowid)
     return {**_row(conn.execute("SELECT * FROM notifications WHERE id=?", (cur.lastrowid,)).fetchone()),
-            "duplicate": False}
+            "duplicate": False, "telegram": sent_to}
 
 
 def list_notifications(conn, user: str, unread_only: bool = False, limit: int = 50) -> dict:
