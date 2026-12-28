@@ -70,11 +70,40 @@ def _status(conn, rows) -> dict:
                       **({"portions": int(portions + 1e-9)} if portions is not None else {}),
                       **({"confidence": p["confidence"]} if p["confidence"] else {})})
     status = "missing" if missing else "low" if low else "ok"
+    words = []
+    for r in rows:
+        p = conn.execute("SELECT name, aliases FROM products WHERE id=?", (r["product_id"],)).fetchone()
+        words += [r["name_raw"], p["name"], *json.loads(p["aliases"] or "[]")]
     text = {"ok": "✅ можно сделать", "low": "⚠ заканчивается: " + ", ".join(low),
             "missing": "❌ нет: " + ", ".join(missing)}[status]
     return {"status": status, "status_text": text, "missing": missing, "low": low,
             # остатки напитков примерные (по фото) — стоит проверить глазами
-            "approx": approx, "ingredients": lines}
+            "approx": approx, "ingredients": lines,
+            "bases": bases_of([r for r in lines if not r.get("optional")]), "_words": words}
+
+
+# Основы для фильтра: метка → ключевые слова в названии продукта (нормализованном)
+BASES = [("Текила", ("текил", "tequila")), ("Виски", ("виски", "whisk")), ("Ром", ("ром ", "rum")),
+         ("Водка", ("водк", "vodka")), ("Джин", ("джин", "gin ")), ("Lillet", ("lillet",)),
+         ("Martini", ("martini", "вермут")), ("Лимончелло", ("лимончелло", "limoncello")),
+         ("Ликёр", ("ликер", "ликёр", "liqueur")), ("Игристое", ("игрист", "просекко", "prosecco", "шампан", "cava")),
+         ("Вино", ("вино ", "wine")), ("Пиво", ("пиво", "beer")), ("Сироп", ("сироп",)),
+         ("Schweppes", ("schweppes",)), ("Минеральная вода", ("минеральн", "borjomi")), ("Сок", ("сок ", "сок,")),
+         ("Чай", ("чай",)), ("Кофе", ("кофе", "coffee")), ("Молоко", ("молок", "сливк"))]
+
+
+def bases_of(lines: list[dict]) -> list[str]:
+    hay = " | ".join(norm_name(x["product"]) + " " + norm_name(x["name"]) + " " for x in lines)
+    return [label for label, keys in BASES if any(k in hay for k in keys)]
+
+
+def _matches(c: dict, term: str) -> bool:
+    key = norm_name(term)
+    if not key:
+        return True
+    if any(norm_name(b) == key for b in c["bases"]):
+        return True
+    return any(key in norm_name(w) for w in [c["name"], *c["_words"]])
 
 
 def _cocktail(conn, c) -> dict:
@@ -100,14 +129,26 @@ def _row(conn, cocktail):
 _ORDER = {"ok": 0, "low": 1, "missing": 2}
 
 
-def list_cocktails(conn) -> list[dict]:
-    """Все коктейли с доступностью: по группам, внутри группы сначала те, что можно сделать."""
+def list_cocktails(conn, ingredient: str | list[str] | None = None, can_make_only: bool = False,
+                   group: str | None = None, search: bool = False) -> list[dict]:
+    """Коктейли с доступностью: по группам, внутри группы сначала те, что можно сделать.
+    ingredient — одно или список (содержит ВСЕ): по названию коктейля, ингредиенту, алиасу или основе («Текила»).
+    search=True — оставить поле search (нормализованный текст для поиска в интерфейсе)."""
     items = [_cocktail(conn, c) for c in conn.execute("SELECT * FROM cocktails")]
+    terms = [ingredient] if isinstance(ingredient, str) else list(ingredient or [])
+    items = [c for c in items if all(_matches(c, t) for t in terms)
+             and (not can_make_only or c["status"] == "ok") and (not group or c["group"] == _group(group))]
+    for c in items:
+        words = c.pop("_words")
+        if search:
+            c["search"] = " | ".join(norm_name(w) for w in [c["name"], *words, *c["bases"]])
     return sorted(items, key=lambda x: (GROUPS.index(x["group"]), _ORDER[x["status"]], x["name"]))
 
 
 def get_cocktail(conn, cocktail) -> dict:
-    return _cocktail(conn, _row(conn, cocktail))
+    c = _cocktail(conn, _row(conn, cocktail))
+    c.pop("_words")
+    return c
 
 
 def upsert_cocktail(conn, name: str, group: str, ingredients: list[dict], steps: list[str] | None = None,

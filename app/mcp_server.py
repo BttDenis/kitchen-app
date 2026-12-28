@@ -408,11 +408,14 @@ def remove_event_dish(dish_id: int) -> Any:
 
 
 @mcp.tool()
-def list_cocktails() -> Any:
+def list_cocktails(ingredient: str | list[str] | None = None, can_make_only: bool = False,
+                   group: str | None = None) -> Any:
     """Коктейли с доступностью по запасам: group (Лёгкие со льдом | Покрепче со льдом | Горячие | Без алкоголя),
     status ok|low|missing и status_text («✅ можно сделать», «⚠ заканчивается: X» — меньше чем на 2 порции,
-    «❌ нет: X»), approx — остатки примерные, ингредиенты с остатком и сколько порций хватит."""
-    return _run(cocktails.list_cocktails)
+    «❌ нет: X»), approx — остатки примерные, ингредиенты с остатком и сколько порций хватит, bases — основы.
+    Фильтры: ingredient — одно или список, нужны ВСЕ («текила», «lillet», «малин», основа «Виски»; регистр и ё не
+    важны, алиасы продуктов учитываются); can_make_only — только то, что можно сделать сейчас; group."""
+    return _run(cocktails.list_cocktails, ingredient, can_make_only, group)
 
 
 @mcp.tool()

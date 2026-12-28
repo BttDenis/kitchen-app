@@ -63,3 +63,25 @@ def test_update_remove_restore_and_merge(bar):
     ck.upsert_cocktail(bar, "Дубль", "Без алкоголя", [ml("Martini", 10)])
     d.merge_products(bar, "Martini", "Вермут Martini Bianco")
     assert ck.get_cocktail(bar, "Дубль")["ingredients"][0]["product"] == "Вермут Martini Bianco"
+
+
+def test_filter_by_ingredient_and_can_make(conn):
+    from app import cocktails as ck, domain as d
+    d.create_product(conn, "Текила Don Diego Silver", "мл", "Алкоголь")
+    d.create_product(conn, "Сироп малиновый", "мл", "Напитки и жидкости")
+    d.create_product(conn, "Аперитив Lillet Blanc", "мл", "Алкоголь")
+    d.add_alias(conn, d.product_by_name(conn, "Аперитив Lillet Blanc")["id"], "Лилле белый")
+    d.add_purchase(conn, "x", "2026-12-28", [{"name": "Текила Don Diego Silver", "qty": 700, "unit": "мл"},
+                                             {"name": "Сироп малиновый", "qty": 500, "unit": "мл"}])
+    ck.upsert_cocktail(conn, "Маргарита малиновая", "Покрепче со льдом",
+                       [{"name": "Текила Don Diego Silver", "qty": 40, "unit": "мл"}, {"name": "Сироп малиновый", "qty": 15, "unit": "мл"}])
+    ck.upsert_cocktail(conn, "Белый шпритц", "Лёгкие со льдом", [{"name": "Аперитив Lillet Blanc", "qty": 50, "unit": "мл"}])
+    names = lambda **k: [c["name"] for c in ck.list_cocktails(conn, **k)]  # noqa: E731
+    assert names(ingredient="ТЕКИЛА") == ["Маргарита малиновая"]
+    assert names(ingredient=["Текила", "малин"]) == ["Маргарита малиновая"]
+    assert names(ingredient=["Текила", "Lillet"]) == []
+    assert names(ingredient="лилле") == ["Белый шпритц"]            # по алиасу
+    assert names(can_make_only=True) == ["Маргарита малиновая"]
+    c = ck.list_cocktails(conn, search=True)
+    assert {"Текила", "Сироп"} <= set(next(x for x in c if x["name"] == "Маргарита малиновая")["bases"])
+    assert "lillet" in next(x for x in c if x["name"] == "Белый шпритц")["search"]

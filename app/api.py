@@ -349,7 +349,7 @@ def holiday_dish_delete(dish_id: int):
 @router.get("/cocktails")
 def cocktails_list():
     def fn(conn):
-        return {"items": cocktails.list_cocktails(conn), "summary": cocktails.cocktail_availability(conn)}
+        return {"items": cocktails.list_cocktails(conn, search=True), "summary": cocktails.cocktail_availability(conn)}
     return call(fn)
 
 

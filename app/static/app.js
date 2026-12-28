@@ -524,22 +524,58 @@ function renderBar() {
         ${c.note ? `<div class="fest-note">${esc(c.note)}</div>` : ""}</details>
       <div class="acts" style="margin-top:8px"><button class="btn sm pri" data-cd="${c.id}">🥂 Выпили</button><button class="btn sm" data-ce="${c.id}">Изменить</button>
         <button class="btn icon sm ghost" data-cx="${c.id}" aria-label="Удалить коктейль ${esc(c.name)}">✕</button></div></div>`;
+  const F = barF(), bases = [...new Set(S.bar.flatMap(c => c.bases || []))];
+  const baseOrder = b => S.bar.filter(c => (c.bases || []).includes(b)).length;
+  bases.sort((a, b) => baseOrder(b) - baseOrder(a) || a.localeCompare(b, "ru"));
+  F.bases = F.bases.filter(b => bases.includes(b));
   el.innerHTML = `<div class="toolbar"><button class="btn pri" id="bar-add">＋ Коктейль</button>
       <span class="note">Можно сделать: ${sum.can_make.length} из ${sum.total}</span></div>
     ${sum.running_low.length || sum.out.length ? `<div class="card bar-low"><h3>🔔 Заканчивается</h3><ul>${sum.running_low.map(short).join("")}${sum.out.map(short).join("")}</ul></div>` : ""}
-    ${S.bar.length ? BAR_GROUPS.filter(([g]) => S.bar.some(c => c.group === g)).map(([g, ic]) => `<h2>${ic} ${esc(g)} <span class="note">${S.bar.filter(c => c.group === g).length}</span></h2>
-      <div class="grid">${S.bar.filter(c => c.group === g).map(card).join("")}</div>`).join("")
-      : `<div class="empty">Коктейлей пока нет.</div>`}
+    ${S.bar.length ? `<div class="bar-filter">
+      <input type="search" id="bar-q" placeholder="🔍 Поиск: текила, lillet, малин…" value="${esc(F.q)}" autocomplete="off" aria-label="Поиск коктейлей">
+      <div class="chips wrap" id="bar-bases" aria-label="С чем">${bases.map(b => `<button type="button" class="chip ${F.bases.includes(b) ? "on" : ""}" data-fb="${esc(b)}">${esc(b)}</button>`).join("")}</div>
+      <div class="chips wrap" id="bar-groups"><button type="button" class="chip ${F.now ? "on" : ""}" id="bar-now">✅ Можно сделать сейчас</button>${BAR_GROUPS.filter(([g]) => S.bar.some(c => c.group === g)).map(([g, ic]) => `<button type="button" class="chip ${F.group === g ? "on" : ""}" data-fg="${esc(g)}">${ic} ${esc(g)}</button>`).join("")}</div>
+      <div class="bar-count"><span id="bar-n" class="note"></span><button type="button" class="btn sm ghost" id="bar-reset">Сбросить</button></div></div>
+      <div id="bar-list"></div>` : `<div class="empty">Коктейлей пока нет.</div>`}
     <p class="note">Коктейли не попадают в «Покупки». «🥂 Выпили» списывает напитки (если списание включено) и пишет в «Питание». «Заканчивается» — остатка меньше чем на 2 порции.</p>`;
   $("#bar-add", el).onclick = () => barEdit();
-  $$("[data-ce]", el).forEach(b => b.onclick = () => barEdit(S.bar.find(c => c.id === +b.dataset.ce)));
-  $$("[data-cd]", el).forEach(b => b.onclick = () => eatDialog("cocktail:" + b.dataset.cd));
-  $$("[data-cx]", el).forEach(b => b.onclick = async () => {
-    const r = await api("DELETE", `/cocktails/${b.dataset.cx}`);
-    await loadBar();
-    toast(`Удалён коктейль: ${r.removed}`, async () => { await api("POST", "/cocktails", r.cocktail); loadBar(); });
-  });
+  if (!S.bar.length) return;
+  const list = $("#bar-list", el);
+  const draw = () => {
+    const f = barF(), terms = normQ(f.q).split(" ").filter(Boolean);
+    const shown = S.bar.filter(c => terms.every(t => (c.search || normQ(c.name)).includes(t))
+      && f.bases.every(b => (c.bases || []).includes(b)) && (!f.now || c.status === "ok") && (!f.group || c.group === f.group));
+    const active = f.q || f.bases.length || f.now || f.group;
+    $("#bar-n", el).textContent = active ? `Найдено: ${shown.length} из ${S.bar.length}` : `Всего: ${S.bar.length}`;
+    $("#bar-reset", el).hidden = !active;
+    list.innerHTML = shown.length ? BAR_GROUPS.filter(([g]) => shown.some(c => c.group === g)).map(([g, ic]) => `<h2>${ic} ${esc(g)} <span class="note">${shown.filter(c => c.group === g).length}</span></h2>
+      <div class="grid">${shown.filter(c => c.group === g).map(card).join("")}</div>`).join("")
+      : `<div class="empty">Ничего не нашлось — попробуй убрать часть фильтров.</div>`;
+    $$("[data-ce]", list).forEach(b => b.onclick = () => barEdit(S.bar.find(c => c.id === +b.dataset.ce)));
+    $$("[data-cd]", list).forEach(b => b.onclick = () => eatDialog("cocktail:" + b.dataset.cd));
+    $$("[data-cx]", list).forEach(b => b.onclick = async () => {
+      const r = await api("DELETE", `/cocktails/${b.dataset.cx}`);
+      await loadBar();
+      toast(`Удалён коктейль: ${r.removed}`, async () => { await api("POST", "/cocktails", r.cocktail); loadBar(); });
+    });
+  };
+  const set = (patch, chips) => { saveBarF({ ...barF(), ...patch }); if (chips) renderBar(); else draw(); };
+  $("#bar-q", el).oninput = e => set({ q: e.target.value });
+  $$("[data-fb]", el).forEach(b => b.onclick = () => { const f = barF(), x = b.dataset.fb;
+    set({ bases: f.bases.includes(x) ? f.bases.filter(y => y !== x) : [...f.bases, x] }, true); });
+  $$("[data-fg]", el).forEach(b => b.onclick = () => set({ group: barF().group === b.dataset.fg ? "" : b.dataset.fg }, true));
+  $("#bar-now", el).onclick = () => set({ now: !barF().now }, true);
+  $("#bar-reset", el).onclick = () => set({ q: "", bases: [], now: false, group: "" }, true);
+  draw();
 }
+
+const normQ = s => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/[«»"'“”„()\[\],.:;!?]/g, " ").replace(/\s+/g, " ").trim();
+function barF() {
+  try { const f = JSON.parse(localStorage.getItem("barF") || "{}");
+    return { q: f.q || "", bases: Array.isArray(f.bases) ? f.bases : [], now: !!f.now, group: f.group || "" }; }
+  catch { return { q: "", bases: [], now: false, group: "" }; }
+}
+const saveBarF = f => { try { localStorage.setItem("barF", JSON.stringify(f)); } catch {} };
 
 const ingLine = i => `${i.name}${i.qty ? " — " + i.qty + (i.unit ? " " + i.unit : "") : ""}${i.optional ? " (по желанию)" : ""}`;
 function parseIngLine(s) {
