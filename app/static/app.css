@@ -179,3 +179,15 @@ textarea{font:inherit;padding:8px;border:1px solid var(--line);border-radius:10p
 .minor-tg{display:block;width:100%;margin-top:6px;padding:6px 2px;background:none;border:0;border-top:1px dashed var(--line);color:var(--muted);font:inherit;font-size:14px;text-align:left;cursor:pointer}
 .minor-tg:hover{color:var(--ink)}
 .minor-rows .row{opacity:.85}
+
+/* уведомления */
+header{position:relative}
+.bell{position:absolute;right:16px;top:calc(12px + env(safe-area-inset-top));background:var(--card);border:1px solid var(--line);border-radius:999px;width:42px;height:42px;font-size:19px;cursor:pointer;display:grid;place-items:center}
+.bell .count{position:absolute;top:-5px;right:-5px;min-width:18px;padding:0 5px;border-radius:10px;background:var(--accent);color:#fff;font-size:11px;line-height:18px;text-align:center}
+.bell .count:empty{display:none}
+ul.notes{list-style:none;margin:0;padding:0}
+ul.notes li{border-bottom:1px solid var(--line)}
+ul.notes .nt{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:2px;width:100%;padding:10px 4px 10px 14px;cursor:pointer;position:relative}
+ul.notes li.new .nt::before{content:"";position:absolute;left:2px;top:16px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+ul.notes li:not(.new) b{font-weight:500;color:var(--muted)}
+ul.notes .nt:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}

@@ -13,7 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import cocktails, db, domain, holidays
+from . import cocktails, db, domain, holidays, notifications
 
 INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
@@ -96,21 +96,49 @@ def search_products(q: str) -> Any:
 
 
 @mcp.tool()
-def add_purchase(store: str, date: str, lines: list[dict]) -> Any:
+def add_purchase(store: str, date: str, lines: list[dict], receipt_id: str | None = None) -> Any:
     """Записать покупку. lines: [{"name": "Яйца", "qty": 10, "unit": "шт", "category"?: "Молочка"}, ...];
     qty может быть "150–200". Неизвестные продукты создаются автоматически с confidence=check, категория
     угадывается по названию (или берётся из line.category). Покупки в «Заморозка и полуфабрикаты» сразу
-    считаются замороженными. store: rewe|netto|kaufland|..."""
-    return _run(domain.add_purchase, store, date or _today(), lines, created_by="mcp")
+    считаются замороженными. store: rewe|netto|kaufland|...
+    receipt_id — номер/ID чека (из письма или с фото): если чек уже внесён, вернётся already=true и ничего
+    не добавится. Передавай всегда, когда номер известен."""
+    return _run(domain.add_purchase, store, date or _today(), lines, created_by="mcp", receipt_id=receipt_id)
+
+
+@mcp.tool()
+def add_found_stock(name: str, qty: float | None = None, unit: str | None = None, category: str | None = None,
+                    confidence: str = "approx", note: str | None = None) -> Any:
+    """Ревизия без покупки: продукт оказался дома (подарили, нашёлся в шкафу, виден на фото).
+    Неизвестный продукт создаётся; qty прибавляется к остатку; confidence по умолчанию approx."""
+    return _run(domain.add_found_stock, name, qty, unit, category, confidence, note, created_by="mcp")
 
 
 @mcp.tool()
 def adjust_stock(product: str, qty: float | None = None, delta: float | None = None, unit: str | None = None,
-                 reason: str | None = None, kind: str = "adjust") -> Any:
-    """Поправить остаток: qty — сколько есть сейчас (станет exact) ИЛИ delta — изменение (+/−).
-    kind: adjust (по умолчанию) | waste (выбросили/испортилось) | photo_audit (ревизия по фото)."""
+                 reason: str | None = None, kind: str = "adjust", confidence: str | None = None) -> Any:
+    """Поправить остаток: qty — сколько есть сейчас ИЛИ delta — изменение (+/−).
+    kind: adjust (по умолчанию) | waste (выбросили/испортилось) | photo_audit (ревизия по фото).
+    confidence: exact | approx | check — насколько точен остаток (по умолчанию при qty — exact; на глаз по фото —
+    approx)."""
     return _run(domain.adjust_stock, product, qty=qty, delta=delta, unit=unit, reason=reason, kind=kind,
-                created_by="mcp")
+                created_by="mcp", confidence=confidence)
+
+
+@mcp.tool()
+def add_notification(title: str, text: str | None = None, kind: str | None = None, link: str | None = None,
+                     dedupe_key: str | None = None) -> Any:
+    """Уведомление в колокольчик приложения (видят оба, «прочитано» у каждого своё). kind: info | receipt |
+    stock | plan | spoil …; link — вкладка: home | plan | book | shop | bar | fest | nutr.
+    dedupe_key — если уведомление с таким ключом уже есть, новое не создаётся (duplicate=true),
+    напр. "receipt:REWE-123" или "spoil:2026-12-28:молоко"."""
+    return _run(notifications.add_notification, title, text, kind, link, dedupe_key, created_by="mcp")
+
+
+@mcp.tool()
+def list_notifications(user: str = "denis", unread_only: bool = False, limit: int = 50) -> Any:
+    """Уведомления для denis или lana (можно «Денис»/«Лана»): unread — сколько непрочитанных, items — новые сверху."""
+    return _run(notifications.list_notifications, user, unread_only, limit)
 
 
 @mcp.tool()

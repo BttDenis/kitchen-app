@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from . import cocktails, db, domain, holidays
+from . import cocktails, db, domain, holidays, notifications
 from .units import fmt_qty, norm_name
 
 
@@ -505,6 +505,25 @@ def shopping_extra_delete(extra_id: int):
 # ---------------------------------------------------------------- люди и питание
 
 LOGIN_PERSON = {"denis": "Денис", "lana": "Лана"}
+
+
+def _login(x_kitchen_user: str | None) -> str:
+    u = (x_kitchen_user or "").strip().lower()
+    return u if u in notifications.USERS else "denis"   # без Caddy (локально) — denis
+
+
+@router.get("/notifications")
+def notifications_list(unread_only: bool = False, x_kitchen_user: str | None = Header(None)):
+    return call(notifications.list_notifications, _login(x_kitchen_user), unread_only)
+
+
+class ReadIn(BaseModel):
+    ids: list[int] | None = None
+
+
+@router.post("/notifications/read")
+def notifications_read(r: ReadIn, x_kitchen_user: str | None = Header(None)):
+    return call(notifications.mark_read, _login(x_kitchen_user), r.ids)
 
 
 @router.get("/whoami")

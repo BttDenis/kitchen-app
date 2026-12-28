@@ -525,8 +525,16 @@ def create_event(conn, type_: str, date_: str, lines: list[tuple], source: str |
 
 
 def add_purchase(conn, store: str | None, date_: str, lines: list[dict], source: str | None = None,
-                 created_by: str | None = None) -> dict:
-    """Покупка: lines = [{name, qty, unit}]. Неизвестные продукты создаются с confidence='check'."""
+                 created_by: str | None = None, receipt_id: str | None = None) -> dict:
+    """Покупка: lines = [{name, qty, unit}]. Неизвестные продукты создаются с confidence='check'.
+    receipt_id — номер чека: тот же чек второй раз не вносится."""
+    if receipt_id is not None and str(receipt_id).strip():
+        source = f"receipt:{str(receipt_id).strip()}"
+        old = conn.execute("SELECT id, date, note FROM events WHERE type='purchase' AND source=? AND undone_at IS NULL",
+                           (source,)).fetchone()
+        if old:
+            return {"already": True, "event_id": old["id"], "date": old["date"], "store": old["note"],
+                    "message": f"Чек {receipt_id} уже внесён ({old['date']}), ничего не добавлено."}
     ev_lines, result = [], []
     touched: dict[int, str | None] = {}
     for ln in lines:
@@ -557,12 +565,41 @@ def add_purchase(conn, store: str | None, date_: str, lines: list[dict], source:
                        note=store)
     for pid, conf in touched.items():
         recompute_stock(conn, pid, confidence=conf)
-    return {"event_id": eid, "lines": result}
+    return {"event_id": eid, "lines": result, **({"receipt_id": str(receipt_id).strip()} if receipt_id else {})}
+
+
+CONFIDENCE = ("exact", "approx", "check")
+
+
+def add_found_stock(conn, name: str, qty: float | None = None, unit: str | None = None, category: str | None = None,
+                    confidence: str = "approx", note: str | None = None, created_by: str | None = None) -> dict:
+    """Ревизия: продукт нашёлся дома без покупки (подарили, завалялся, увидели на фото).
+    Неизвестный продукт создаётся; количество прибавляется к остатку; уверенность по умолчанию approx."""
+    if confidence not in CONFIDENCE:
+        raise ValueError("confidence: exact | approx | check")
+    q = parse_qty(qty)
+    p, created = get_or_create_product(conn, name, unit, category)
+    q, u = convert(q if q is not None else 1.0, unit or p["unit"])
+    if u != p["unit"] and (packed := pack_convert(q, u, p["pack_qty"])) is not None:
+        q, u = packed, p["unit"]
+    if created and u and u != p["unit"]:
+        conn.execute("UPDATE products SET unit=? WHERE id=?", (u, p["id"]))
+        p = conn.execute("SELECT * FROM products WHERE id=?", (p["id"],)).fetchone()
+    if u and u != p["unit"]:
+        raise ValueError(f"Единица {unit} не совпадает с единицей продукта {p['unit']}")
+    if q <= 0:
+        raise ValueError("Количество должно быть больше 0")
+    eid = create_event(conn, "photo_audit", date.today().isoformat(), [(p["id"], q, p["unit"])], "audit:found",
+                       created_by, note=note or "нашлось дома")
+    recompute_stock(conn, p["id"], confidence=confidence)
+    return {"event_id": eid, "name": p["name"], "new": created, "added": fmt_qty(q),
+            "qty": fmt_qty(current_qty(conn, p["id"])), "unit": p["unit"], "category": p["category"],
+            "confidence": confidence}
 
 
 def adjust_stock(conn, product: str, qty: float | None = None, delta: float | None = None,
                  unit: str | None = None, reason: str | None = None, kind: str = "adjust",
-                 date_: str | None = None, created_by: str | None = None) -> dict:
+                 date_: str | None = None, created_by: str | None = None, confidence: str | None = None) -> dict:
     """Корректировка: qty — сколько есть теперь (точно), delta — изменение. kind: adjust | waste | photo_audit."""
     if kind not in ("adjust", "waste", "photo_audit"):
         raise ValueError("kind: adjust | waste | photo_audit")
@@ -580,8 +617,11 @@ def adjust_stock(conn, product: str, qty: float | None = None, delta: float | No
         d = -d
     lines = split_deduction(conn, p["id"], -d, p["unit"]) if d < 0 else [(p["id"], d, p["unit"])]
     eid = create_event(conn, kind, date_ or date.today().isoformat(), lines, "manual", created_by, note=reason)
-    recompute_stock(conn, p["id"], confidence="exact" if qty is not None else None)
-    return {"event_id": eid, "name": p["name"], "qty": fmt_qty(current_qty(conn, p["id"])), "unit": p["unit"]}
+    if confidence is not None and confidence not in CONFIDENCE:
+        raise ValueError("confidence: exact | approx | check")
+    recompute_stock(conn, p["id"], confidence=confidence or ("exact" if qty is not None else None))
+    return {"event_id": eid, "name": p["name"], "qty": fmt_qty(current_qty(conn, p["id"])), "unit": p["unit"],
+            **({"confidence": confidence} if confidence else {})}
 
 
 PACK_UNITS = {"банка", "пачка", "упаковка", "пакет", "бутылка"}

@@ -174,3 +174,13 @@ def test_cocktails_api(c):
 def test_whoami_from_caddy_header(c):
     assert c.get("/api/whoami", headers={"X-Kitchen-User": "lana"}).json()["login"] == "lana"
     assert c.get("/api/whoami").json() == {"login": None, "person_id": None, "person": None}
+
+
+def test_notifications_api_per_login(c):
+    from app import db, notifications as n
+    with db.transaction() as conn:
+        n.add_notification(conn, "Привет", link="bar")
+    assert c.get("/api/notifications", headers={"X-Kitchen-User": "lana"}).json()["unread"] == 1
+    c.post("/api/notifications/read", json={}, headers={"X-Kitchen-User": "lana"})
+    assert c.get("/api/notifications", headers={"X-Kitchen-User": "lana"}).json()["unread"] == 0
+    assert c.get("/api/notifications", headers={"X-Kitchen-User": "denis"}).json()["unread"] == 1

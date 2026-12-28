@@ -13,10 +13,11 @@
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="/static/app.css?v=16">
+<link rel="stylesheet" href="/static/app.css?v=17">
 </head>
 <body>
 <header>
+  <button class="bell" id="bell" aria-label="Уведомления"><span aria-hidden="true">🔔</span><span class="count" id="c-bell"></span></button>
   <h1>🍳 Кухня</h1>
   <div class="sub" id="sub">Запасы, план, покупки и питание</div>
 </header>
@@ -40,6 +41,6 @@
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>
-<script src="/static/app.js?v=16"></script>
+<script src="/static/app.js?v=17"></script>
 </body>
 </html>

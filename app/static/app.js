@@ -66,12 +66,12 @@ function toast(msg, undo) {
 }
 
 /** Диалог-форма. html — содержимое; resolve(FormData | null). */
-function dialog(html, { ok = "Сохранить", extra = "" } = {}) {
+function dialog(html, { ok = "Сохранить", extra = "", cancel = true } = {}) {
   const dlg = $("#dlg"), form = $("#dlg-form");
   // шапка и кнопки всегда видны, прокручивается только середина
   const m = html.match(/^\s*(<h3[\s\S]*?<\/h3>)/);
   form.innerHTML = `<div class="dlg-head">${m ? m[1] : ""}</div><div class="dlg-body">${m ? html.slice(m[0].length) : html}</div>
-    <div class="acts">${extra}<button class="btn" value="cancel" formnovalidate>Отмена</button>
+    <div class="acts">${extra}${cancel ? `<button class="btn" value="cancel" formnovalidate>Отмена</button>` : ""}
     <button class="btn pri" value="ok">${esc(ok)}</button></div>`;
   return new Promise(res => {
     dlg.onclose = () => res(dlg.returnValue === "ok" ? new FormData(form) : (dlg.returnValue || null));
@@ -846,8 +846,37 @@ async function refresh() {
   }
 }
 
+/* ---------------- уведомления (🔔) — «прочитано» у каждого логина своё ---------------- */
+const BELL_TAB = { home: "Дома", plan: "План", book: "Меню", shop: "Покупки", bar: "Коктейли", fest: "Праздник", nutr: "Питание" };
+async function bellCount() {
+  const r = JSON.parse(await getText("/notifications?unread_only=true"));
+  $("#c-bell").textContent = r.unread || "";
+  $("#bell").setAttribute("aria-label", r.unread ? `Уведомления: ${r.unread} новых` : "Уведомления");
+}
+async function openBell() {
+  const r = await api("GET", "/notifications");
+  const when = s => { const d = new Date(s.replace(" ", "T") + "Z"); return d.toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+  const res = await dialog(`<h3>🔔 Уведомления</h3>${r.items.length ? `<ul class="notes">${r.items.map(n => `<li class="${n.read ? "" : "new"}">
+      <button type="button" class="nt" data-nid="${n.id}" data-link="${esc(n.link || "")}">
+        <b>${esc(n.title)}</b>${n.text ? `<span class="note">${esc(n.text)}</span>` : ""}
+        <span class="note">${esc(when(n.created_at))}${n.link ? " · → " + esc(BELL_TAB[n.link] || n.link) : ""}</span></button></li>`).join("")}</ul>`
+    : `<p class="note">Уведомлений пока нет.</p>`}`, { ok: "Закрыть", cancel: false, extra: r.unread ? `<button class="btn" value="readall">Прочитать всё</button>` : "" });
+  if (res === "readall") await api("POST", "/notifications/read", {});
+  bellCount();
+}
+$("#bell").onclick = openBell;
+document.addEventListener("click", async e => {
+  const b = e.target.closest("#dlg .nt");
+  if (!b) return;
+  await api("POST", "/notifications/read", { ids: [+b.dataset.nid] });
+  $("#dlg").close("cancel");
+  if (b.dataset.link) openTab(b.dataset.link);
+  bellCount();
+});
+
 /** Счётчики на остальных вкладках. */
 async function counters() {
+  bellCount().catch(() => {});
   const [shop, plan] = (await Promise.all(["/shopping?days=7", "/plan?days_back=0&days_ahead=60"].map(getText))).map(x => JSON.parse(x));
   if (currentTab() !== "shop") $("#c-shop").textContent = [...shop.items, ...shop.extra].filter(i => !i.checked).length || "";
   if (currentTab() !== "plan") $("#c-plan").textContent = plan.filter(x => x.status === "planned").length || "";
