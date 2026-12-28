@@ -204,3 +204,22 @@ def test_set_targets_partial(conn):
     assert d.get_targets(conn, "Лана")[0] == before[1]
     with pytest.raises(d.NotFound):
         d.set_targets(conn, "Боб", kcal=1)
+
+
+def test_aliases_and_rename(conn):
+    from app import domain as d
+    d.create_product(conn, "Льняное семя", "г", "Орехи")
+    d.create_product(conn, "Чиа", "г", "Орехи")
+    flax = d.product_by_name(conn, "Льняное семя")["id"]
+    d.add_alias(conn, flax, "Семена чиа")
+    assert d.product_by_name(conn, "Семена чиа")["name"] == "Льняное семя"
+    import pytest
+    with pytest.raises(ValueError):
+        d.add_product_alias(conn, "Чиа", "Семена чиа")
+    d.remove_alias(conn, "Льняное семя", "семена чиа")
+    d.add_product_alias(conn, "Чиа", "Семена чиа")
+    assert d.product_by_name(conn, "Семена чиа")["name"] == "Чиа"
+    r = d.rename_product(conn, "Чиа", "Семена чиа чёрные", keep_alias=True)
+    assert set(r["aliases"]) == {"Семена чиа", "Чиа"}
+    with pytest.raises(ValueError):
+        d.rename_product(conn, "Льняное семя", "семена чиа чёрные")

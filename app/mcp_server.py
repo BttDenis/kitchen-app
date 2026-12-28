@@ -158,6 +158,31 @@ def add_notification(title: str, text: str | None = None, kind: str | None = Non
 
 
 @mcp.tool()
+def list_aliases(product: str) -> Any:
+    """Алиасы продукта (другие названия, по которым он находится: из чеков, рецептов)."""
+    return _run(domain.list_aliases, product)
+
+
+@mcp.tool()
+def remove_alias(product: str, alias: str) -> Any:
+    """Убрать ошибочный алиас у продукта. Остатки не меняются."""
+    return _run(domain.remove_alias, product, alias)
+
+
+@mcp.tool()
+def add_alias(product: str, alias: str) -> Any:
+    """Добавить продукту алиас (другое название). Если алиас у другого продукта — сначала remove_alias там."""
+    return _run(domain.add_product_alias, product, alias)
+
+
+@mcp.tool()
+def rename_product(product: str, new_name: str, keep_alias: bool = False) -> Any:
+    """Переименовать продукт (остатки, рецепты, история сохраняются — они по id).
+    keep_alias — оставить старое название алиасом, чтобы чеки и рецепты со старым именем находили его."""
+    return _run(domain.rename_product, product, new_name, keep_alias)
+
+
+@mcp.tool()
 def set_product_staple(product: str, staple: bool = True, lasts_days: int | None = None) -> Any:
     """Базовый продукт (мёд, масло, соль, чай, яйца…) — расходуется без рецептов. Закончившийся или
     «заканчивается» сам попадает в «Покупки»; lasts_days — «хватает примерно на N дней» (потом вопрос «Ещё есть?»)."""

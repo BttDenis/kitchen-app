@@ -287,6 +287,51 @@ def set_product_minor(conn, product: str, minor: bool = True) -> dict:
     return {"name": p["name"], "minor": bool(minor)}
 
 
+def list_aliases(conn, product: str) -> dict:
+    p = product_by_name(conn, product)
+    return {"name": p["name"], "aliases": json.loads(p["aliases"] or "[]")}
+
+
+def remove_alias(conn, product: str, alias: str) -> dict:
+    """Убрать ошибочный алиас (продукт ищется по точному имени, не по этому алиасу)."""
+    p = product_by_name(conn, product)
+    aliases = json.loads(p["aliases"] or "[]")
+    keep = [a for a in aliases if norm_name(a) != norm_name(alias)]
+    if len(keep) == len(aliases):
+        raise ValueError(f"У «{p['name']}» нет алиаса «{alias}»")
+    conn.execute("UPDATE products SET aliases=? WHERE id=?", (json.dumps(keep, ensure_ascii=False), p["id"]))
+    return {"name": p["name"], "aliases": keep}
+
+
+def add_product_alias(conn, product: str, alias: str) -> dict:
+    """Добавить алиас; если он уже числится у другого продукта — сначала убери его там (remove_alias)."""
+    p = product_by_name(conn, product)
+    alias = (alias or "").strip()
+    if not alias:
+        raise ValueError("Пустой алиас")
+    for r in conn.execute("SELECT id, name, aliases FROM products WHERE id<>?", (p["id"],)).fetchall():
+        if norm_name(r["name"]) == norm_name(alias) or norm_name(alias) in map(norm_name, json.loads(r["aliases"] or "[]")):
+            raise ValueError(f"«{alias}» уже относится к «{r['name']}»")
+    add_alias(conn, p["id"], alias)
+    return list_aliases(conn, p["name"])
+
+
+def rename_product(conn, product: str, new_name: str, keep_alias: bool = False) -> dict:
+    p = product_by_name(conn, product)
+    new_name = (new_name or "").strip()
+    if not new_name:
+        raise ValueError("Пустое название")
+    for r in conn.execute("SELECT id, name FROM products WHERE id<>?", (p["id"],)).fetchall():
+        if norm_name(r["name"]) == norm_name(new_name):
+            raise ValueError(f"Продукт «{r['name']}» уже есть — объедини через merge_products")
+    aliases = [a for a in json.loads(p["aliases"] or "[]") if norm_name(a) != norm_name(new_name)]
+    if keep_alias and norm_name(p["name"]) != norm_name(new_name):
+        aliases.append(p["name"])
+    conn.execute("UPDATE products SET name=?, aliases=? WHERE id=?",
+                 (new_name, json.dumps(aliases, ensure_ascii=False), p["id"]))
+    return {"old_name": p["name"], "name": new_name, "aliases": aliases}
+
+
 def merge_products(conn, src: str, dst: str) -> dict:
     """Сливает продукт src в dst: события, рецепты, покупки переходят на dst, имя src — в алиасы.
     Если dst нет — src просто переименовывается. История событий сохраняется (undo работает)."""
