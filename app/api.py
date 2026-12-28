@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from . import db, domain, holidays
+from . import cocktails, db, domain, holidays
 from .units import fmt_qty, norm_name
 
 
@@ -334,6 +334,38 @@ def holiday_dish_delete(dish_id: int):
     return call(holidays.remove_holiday_dish, dish_id)
 
 
+# ---------------------------------------------------------------- коктейли (в покупки и списание не идут)
+
+@router.get("/cocktails")
+def cocktails_list():
+    def fn(conn):
+        return {"items": cocktails.list_cocktails(conn), "summary": cocktails.cocktail_availability(conn)}
+    return call(fn)
+
+
+class CocktailIn(BaseModel):
+    id: int | None = None
+    name: str = ""
+    group: str = ""
+    ingredients: list[dict] = []
+    steps: list[str] | None = None
+    garnish: str | None = None
+    servings: float = 1
+    note: str | None = None
+    ice: bool | None = None
+
+
+@router.post("/cocktails")
+def cocktail_save(c: CocktailIn):
+    return call(cocktails.upsert_cocktail, c.name, c.group, c.ingredients, c.steps, c.garnish, c.servings, c.note,
+                c.ice, c.id)
+
+
+@router.delete("/cocktails/{cocktail_id}")
+def cocktail_delete(cocktail_id: int):
+    return call(cocktails.remove_cocktail, cocktail_id)
+
+
 @router.get("/settings")
 def settings():
     return call(domain.get_settings)
@@ -461,6 +493,20 @@ def shopping_extra_delete(extra_id: int):
 
 
 # ---------------------------------------------------------------- люди и питание
+
+LOGIN_PERSON = {"denis": "Денис", "lana": "Лана"}
+
+
+@router.get("/whoami")
+def whoami(x_kitchen_user: str | None = Header(None)):
+    """Кто вошёл: логин из basic auth (заголовок ставит Caddy) → человек в «Питании»."""
+    def fn(conn):
+        login = (x_kitchen_user or "").strip().lower() or None
+        name = LOGIN_PERSON.get(login or "")
+        row = conn.execute("SELECT id, name FROM people WHERE name=?", (name,)).fetchone() if name else None
+        return {"login": login, "person_id": row["id"] if row else None, "person": row["name"] if row else None}
+    return call(fn)
+
 
 @router.get("/people")
 def people():

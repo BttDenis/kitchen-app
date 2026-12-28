@@ -51,10 +51,11 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
   путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
 - `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
-- Инструменты (42, включая list_events/get_event/add_event_dish, remove_from_plan, set_defrost, set_stock_deduction, get_queue, add_to_queue, remove_from_queue, move_in_queue, queue_to_plan, get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+- Инструменты (47, включая list_cocktails/upsert_cocktail/cocktail_availability, list_events/get_event/add_event_dish, remove_from_plan, set_defrost, set_stock_deduction, get_queue, add_to_queue, remove_from_queue, move_in_queue, queue_to_plan, get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
   upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
   add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
 - `products.pack_qty` — сколько единиц продукта в одной банке/пачке («1 банка» шпрот = 160 г).
+- «🍸 Коктейли» (`app/cocktails.py`, таблицы `cocktails`, `cocktail_ingredients`): рецепты из напитков в запасах со сверкой ✅/⚠/❌; в покупки и списание не идут.
 - «🎄 Праздник» (`app/holidays.py`, таблицы `holiday_events`, `holiday_dishes`): меню на событие по разделам, подготовка по дням, КБЖУ на человека. В покупки, запасы и план не идёт.
 - Автообновление: открытая вкладка перечитывается при возврате в приложение и раз в 30 с; новая версия оболочки подхватывается сама (поднимать `?v=` и имя кэша в sw.js).
 - Срок разморозки: `products.defrost_days` (по умолчанию накануне), `buy_frozen` — покупки сразу в морозилке.
@@ -123,7 +124,7 @@ bash deploy/deploy.sh
 4. Пароль: `caddy hash-password` → `/etc/caddy/kitchen.env` (chmod 600, см. `deploy/kitchen.env.example`),
    `deploy/caddy-kitchen.conf` → `/etc/systemd/system/caddy.service.d/kitchen.conf`,
    `deploy/Caddyfile` → `/etc/caddy/Caddyfile`, `systemctl daemon-reload && systemctl restart caddy`.
-5. Смена пароля: `ssh -t root@46.101.183.73 kitchen-set-password` (скрипт `deploy/kitchen-set-password.sh` → `/usr/local/sbin/kitchen-set-password`).
+5. Логины denis и lana: хеши в `/etc/caddy/kitchen-users.caddy` (root:caddy 640, импортируется в `basic_auth`). Смена пароля: `ssh -t root@46.101.183.73 kitchen-set-password lana` (или `denis`; скрипт `deploy/kitchen-set-password.sh` → `/usr/local/sbin/kitchen-set-password`). Caddy передаёт логин приложению в `X-Kitchen-User` («Питание» открывается на этом человеке).
 6. ufw: `allow 22/tcp` **первым**, затем `80/tcp`, `443/tcp`, `ufw enable`.
 
 ## Правила для периодических задач

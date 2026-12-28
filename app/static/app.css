@@ -155,3 +155,13 @@ nav .ic{margin-right:5px}
 .prep-day.past{opacity:.55}
 .prep-day.today b{color:var(--accent)}
 textarea{font:inherit;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);width:100%;resize:vertical}
+
+/* коктейли */
+.cocktail .cs{font-weight:600;font-size:14px;margin:-2px 0 4px}
+.cocktail .cs.ok{color:var(--ok)} .cocktail .cs.low{color:var(--warn)} .cocktail .cs.missing{color:var(--accent)}
+.cocktail.missing{opacity:.75}
+.cocktail ul{margin:6px 0;padding-left:18px;font-size:14px}
+.cocktail li.buy{color:var(--accent)} .cocktail li.low{color:var(--warn)}
+.bar-low{margin-bottom:12px;border-left:3px solid var(--warn)}
+.bar-low ul{margin:0;padding-left:18px}
+@media (max-width:600px){ nav .lb{font-size:10px;letter-spacing:-.02em} }

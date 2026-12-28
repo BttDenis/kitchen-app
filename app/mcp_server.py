@@ -13,7 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import db, domain, holidays
+from . import cocktails, db, domain, holidays
 
 INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
@@ -33,7 +33,10 @@ INSTRUCTIONS = (
     "Праздничное меню (Новый год и т.п.) — list_events/get_event: блюда по разделам, статус утверждено/обсуждаем, "
     "подготовка по дням. Рецепты добавлять (upsert_recipe, add_event_dish) только после одобрения Дениса. "
     "Блюда праздника не идут в покупки и не списываются — это не план; не ставь их ещё и в план. "
-    "list_events — праздники; recent_events/undo_event — журнал запасов, это другое."
+    "list_events — праздники; recent_events/undo_event — журнал запасов, это другое. "
+    "Коктейли (list_cocktails, cocktail_availability) — из напитков в запасах; в покупки и списание не идут. "
+    "Когда напиток заканчивается или закончился, предлагай замену или новые рецепты из того, что есть. "
+    "Новые коктейли добавлять (upsert_cocktail) только после одобрения Дениса."
 )
 
 mcp = MCPServer(name="kitchen", instructions=INSTRUCTIONS, version="0.2.0")
@@ -273,6 +276,44 @@ def update_event_dish(dish_id: int, section: str | None = None, note: str | None
 def remove_event_dish(dish_id: int) -> Any:
     """Убрать блюдо из меню праздника. Рецепт остаётся в «Меню»."""
     return _run(holidays.remove_holiday_dish, dish_id)
+
+
+@mcp.tool()
+def list_cocktails() -> Any:
+    """Коктейли с доступностью по запасам: group (Лёгкие со льдом | Покрепче со льдом | Горячие | Без алкоголя),
+    status ok|low|missing и status_text («✅ можно сделать», «⚠ заканчивается: X» — меньше чем на 2 порции,
+    «❌ нет: X»), approx — остатки примерные, ингредиенты с остатком и сколько порций хватит."""
+    return _run(cocktails.list_cocktails)
+
+
+@mcp.tool()
+def get_cocktail(cocktail: str) -> Any:
+    """Коктейль целиком (id или название): ингредиенты с остатками, шаги, украшение, заметка."""
+    return _run(cocktails.get_cocktail, cocktail)
+
+
+@mcp.tool()
+def upsert_cocktail(name: str, group: str, ingredients: list[dict], steps: list[str] | None = None,
+                    garnish: str | None = None, servings: float = 1, note: str | None = None,
+                    ice: bool | None = None) -> Any:
+    """Добавить или заменить коктейль (по названию). ingredients: [{"name": "Вермут Martini Bianco", "qty": 50,
+    "unit": "мл", "optional"?: true}] — название как у продукта в запасах (search_products); неизвестный продукт
+    создаётся пустым (new_products). ice — со льдом (по умолчанию да, кроме «Горячие»).
+    Только после одобрения Дениса."""
+    return _run(cocktails.upsert_cocktail, name, group, ingredients, steps, garnish, servings, note, ice)
+
+
+@mcp.tool()
+def remove_cocktail(cocktail: str) -> Any:
+    """Удалить коктейль (id или название). Возвращает его целиком — можно вернуть через upsert_cocktail."""
+    return _run(cocktails.remove_cocktail, cocktail)
+
+
+@mcp.tool()
+def cocktail_availability() -> Any:
+    """Сводка по бару: что можно сделать сейчас, какие напитки заканчиваются (running_low) или закончились (out)
+    и в каких коктейлях они нужны. Используй, чтобы предложить замену или новый коктейль."""
+    return _run(cocktails.cocktail_availability)
 
 
 @mcp.tool()

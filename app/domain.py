@@ -258,7 +258,7 @@ def merge_products(conn, src: str, dst: str) -> dict:
         return {"same": s["name"]}
     if d["id"] == s["id"]:
         return {"same": s["name"]}
-    for t in ("event_lines", "recipe_ingredients", "shopping_extra"):
+    for t in ("event_lines", "recipe_ingredients", "shopping_extra", "cocktail_ingredients"):
         conn.execute(f"UPDATE {t} SET product_id=? WHERE product_id=?", (d["id"], s["id"]))
     aliases = set(json.loads(d["aliases"] or "[]")) | set(json.loads(s["aliases"] or "[]")) | {s["name"]}
     conn.execute("UPDATE products SET aliases=? WHERE id=?",

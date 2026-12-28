@@ -86,7 +86,7 @@ async function undoEvent(id, after) {
 }
 
 /* ---------------- вкладки ---------------- */
-const LOADERS = { home: loadHome, plan: loadPlan, book: loadBook, shop: loadShop, fest: loadFest, nutr: loadNutr };
+const LOADERS = { home: loadHome, plan: loadPlan, book: loadBook, shop: loadShop, bar: loadBar, fest: loadFest, nutr: loadNutr };
 function openTab(name) {
   if (!LOADERS[name]) name = "home";
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
@@ -474,6 +474,71 @@ function renderShop() {
   };
 }
 
+/* ================= КОКТЕЙЛИ ================= */
+// Из напитков в запасах. В «Покупки», «План» и списание не идут.
+const BAR_GROUPS = [["Лёгкие со льдом", "🥂"], ["Покрепче со льдом", "🥃"], ["Горячие", "☕"], ["Без алкоголя", "🍹"]];
+
+async function loadBar() {
+  const r = await api("GET", "/cocktails");
+  S.bar = r.items; S.barSum = r.summary;
+  renderBar();
+}
+
+function renderBar() {
+  const el = $("#bar"), sum = S.barSum;
+  const short = b => `<li><b>${esc(b.product)}</b> <span class="note">— ${+b.have > 0 ? "осталось ≈" + esc(num(b.have)) + " " + esc(b.unit) : "нет"} · нужен в: ${b.cocktails.map(esc).join(", ")}</span></li>`;
+  const card = c => `<div class="card cocktail ${c.status}"><h3>${esc(c.name)}</h3>
+      <div class="cs ${c.status}">${esc(c.status_text)}${c.approx && c.status !== "missing" ? ` <span class="note" title="Остатки внесены по фото — проверь глазами">· остатки примерные</span>` : ""}</div>
+      <div class="note">${c.ingredients.filter(i => !i.optional).map(i => esc(i.name) + (i.qty ? " " + esc(i.qty) + " " + esc(i.unit || "") : "")).join(" + ")}${c.ice ? " · 🧊 со льдом" : ""}</div>
+      <details><summary class="note">Рецепт</summary><ul>${c.ingredients.map(i => `<li class="${i.state === "missing" ? "buy" : i.state === "low" ? "low" : ""}">${esc(i.name)}${i.qty ? " — " + esc(i.qty) + " " + esc(i.unit || "") : ""}${i.optional ? ' <span class="note">(по желанию)</span>' : ""}
+          <span class="note">· ${i.state === "missing" ? "нет" : "есть " + (i.conf === "check" || i.confidence === "check" || i.confidence === "approx" ? "≈" : "") + esc(num(i.have)) + " " + esc(i.have_unit) + (i.portions != null ? `, хватит на ${i.portions}` : "")}</span></li>`).join("")}</ul>
+        ${c.steps.length ? `<ol class="steps">${c.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+        ${c.garnish ? `<div class="note">Украшение: ${esc(c.garnish)}</div>` : ""}
+        ${c.note ? `<div class="fest-note">${esc(c.note)}</div>` : ""}</details>
+      <div class="acts" style="margin-top:8px"><button class="btn sm" data-ce="${c.id}">Изменить</button>
+        <button class="btn icon sm ghost" data-cx="${c.id}" aria-label="Удалить коктейль ${esc(c.name)}">✕</button></div></div>`;
+  el.innerHTML = `<div class="toolbar"><button class="btn pri" id="bar-add">＋ Коктейль</button>
+      <span class="note">Можно сделать: ${sum.can_make.length} из ${sum.total}</span></div>
+    ${sum.running_low.length || sum.out.length ? `<div class="card bar-low"><h3>🔔 Заканчивается</h3><ul>${sum.running_low.map(short).join("")}${sum.out.map(short).join("")}</ul></div>` : ""}
+    ${S.bar.length ? BAR_GROUPS.filter(([g]) => S.bar.some(c => c.group === g)).map(([g, ic]) => `<h2>${ic} ${esc(g)} <span class="note">${S.bar.filter(c => c.group === g).length}</span></h2>
+      <div class="grid">${S.bar.filter(c => c.group === g).map(card).join("")}</div>`).join("")
+      : `<div class="empty">Коктейлей пока нет.</div>`}
+    <p class="note">Коктейли не попадают в «Покупки» и ничего не списывают. «Заканчивается» — остатка меньше чем на 2 порции.</p>`;
+  $("#bar-add", el).onclick = () => barEdit();
+  $$("[data-ce]", el).forEach(b => b.onclick = () => barEdit(S.bar.find(c => c.id === +b.dataset.ce)));
+  $$("[data-cx]", el).forEach(b => b.onclick = async () => {
+    const r = await api("DELETE", `/cocktails/${b.dataset.cx}`);
+    await loadBar();
+    toast(`Удалён коктейль: ${r.removed}`, async () => { await api("POST", "/cocktails", r.cocktail); loadBar(); });
+  });
+}
+
+const ingLine = i => `${i.name}${i.qty ? " — " + i.qty + (i.unit ? " " + i.unit : "") : ""}${i.optional ? " (по желанию)" : ""}`;
+function parseIngLine(s) {
+  const optional = /\(по желанию\)/i.test(s);
+  s = s.replace(/\(по желанию\)/i, "").trim();
+  const m = s.match(/^(.+?)\s+[—–-]\s+(\S+)\s*(.*)$/);
+  return m ? { name: m[1].trim(), qty: m[2], unit: m[3].trim() || null, optional } : { name: s, qty: null, unit: null, optional };
+}
+
+async function barEdit(c) {
+  const res = await dialog(`<h3>${c ? esc(c.name) : "Новый коктейль"}</h3><div class="form">
+    <label class="full">Название<input name="name" required value="${esc(c?.name || "")}"></label>
+    <label>Группа<select name="group">${BAR_GROUPS.map(([g]) => `<option ${g === c?.group ? "selected" : ""}>${g}</option>`).join("")}</select></label>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input type="checkbox" name="ice" ${c?.ice ?? true ? "checked" : ""}> 🧊 Со льдом</label>
+    <label class="full">Ингредиенты — каждая строка: продукт — количество единица
+      <textarea name="ing" rows="4" required placeholder="Вермут Martini Bianco — 50 мл&#10;Schweppes White Peach — 120 мл">${esc((c?.ingredients || []).map(ingLine).join("\n"))}</textarea></label>
+    <label class="full">Как готовить — по шагу в строке<textarea name="steps" rows="3">${esc((c?.steps || []).join("\n"))}</textarea></label>
+    <label class="full">Украшение<input name="garnish" value="${esc(c?.garnish || "")}"></label>
+    <label class="full">Заметка<input name="note" value="${esc(c?.note || "")}"></label></div>`);
+  if (!(res instanceof FormData)) return;
+  const lines = s => s.split("\n").map(x => x.trim()).filter(Boolean);
+  const r = await api("POST", "/cocktails", { id: c?.id ?? null, name: res.get("name"), group: res.get("group"), ice: res.get("ice") === "on",
+    ingredients: lines(res.get("ing")).map(parseIngLine), steps: lines(res.get("steps")), garnish: res.get("garnish"), note: res.get("note") });
+  toast(r.new_products ? `Сохранено. Новые продукты (без остатка): ${r.new_products.join(", ")}` : "Сохранено");
+  loadBar();
+}
+
 /* ================= ПРАЗДНИК ================= */
 // Отдельное меню на праздник. В «Покупки», «Дома» и списание не попадает.
 const SECTIONS = ["Закуски", "Горячее", "Салаты", "Гарниры", "Десерты", "Напитки"];
@@ -601,6 +666,7 @@ function nutrPath(person, d) {
 }
 
 async function loadNutr() {
+  await whoami;
   S.people = await api("GET", "/people");
   if (!S.people.length) { $("#nutr").innerHTML = `<div class="empty">Нет людей</div>`; return; }
   if (!S.person || !S.people.some(p => p.id === S.person)) S.person = S.people[0].id;
@@ -680,6 +746,8 @@ async function addIntake(p) {
 }
 
 /* ---------------- старт ---------------- */
+// «Питание» по умолчанию показывает того, кто вошёл (denis → Денис, lana → Лана)
+const whoami = api("GET", "/whoami").then(w => { if (w.person_id && !S.person) S.person = w.person_id; }).catch(() => {});
 openTab(location.hash.slice(1) || "home");
 
 /* ---------------- автообновление ----------------
@@ -690,6 +758,7 @@ const PATHS = {
   plan: () => ["/plan?days_back=7&days_ahead=60", "/recipes"],
   book: () => ["/recipes", "/queue"],
   shop: () => [`/shopping?days=${S.shopDays}`],
+  bar: () => ["/cocktails"],
   fest: () => ["/holidays", ...(S.festId ? [`/holidays/${S.festId}`] : [])],
   nutr: () => ["/people", ...(S.person ? [nutrPath(S.person, S.nutrDate)] : [])],
 };

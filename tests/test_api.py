@@ -158,3 +158,19 @@ def test_holidays_api(c):
     assert c.get("/api/holidays").json()[0]["dishes"] == 1
     assert c.delete(f"/api/holidays/dishes/{dish['dish_id']}").status_code == 200
     assert c.get("/api/holidays/999").status_code == 404
+
+
+def test_cocktails_api(c):
+    r = c.post("/api/cocktails", json={"name": "Тест", "group": "Без алкоголя",
+                                       "ingredients": [{"name": "Сок", "qty": "100", "unit": "мл"}]}).json()
+    assert r["status"] == "missing" and r["new_products"] == ["Сок"]
+    lst = c.get("/api/cocktails").json()
+    assert lst["items"][0]["name"] == "Тест" and lst["summary"]["total"] == 1
+    gone = c.delete(f"/api/cocktails/{r['id']}").json()
+    assert c.post("/api/cocktails", json=gone["cocktail"]).status_code == 200
+    assert c.post("/api/cocktails", json={"name": "Тест", "group": "Супы", "ingredients": [{"name": "Сок"}]}).status_code == 400
+
+
+def test_whoami_from_caddy_header(c):
+    assert c.get("/api/whoami", headers={"X-Kitchen-User": "lana"}).json()["login"] == "lana"
+    assert c.get("/api/whoami").json() == {"login": None, "person_id": None, "person": None}
