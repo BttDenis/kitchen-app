@@ -925,13 +925,14 @@ async function bellCount() {
 async function openBell() {
   const r = await api("GET", "/notifications");
   const when = s => { const d = new Date(s.replace(" ", "T") + "Z"); return d.toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
-  const res = await dialog(`<h3>🔔 Уведомления</h3>${r.items.length ? `<ul class="notes">${r.items.map(n => `<li class="${n.read ? "" : "new"}">
+  const dlgDone = dialog(`<h3>🔔 Уведомления</h3>${r.items.length ? `<ul class="notes">${r.items.map(n => `<li class="${n.read ? "" : "new"}">
       <button type="button" class="nt" data-nid="${n.id}" data-link="${esc(n.link || "")}">
         <b>${esc(n.title)}</b>${n.text ? `<span class="note">${esc(n.text)}</span>` : ""}
         <span class="note">${esc(when(n.created_at))}${n.link ? " · → " + esc(BELL_TAB[n.link] || n.link) : ""}</span></button></li>`).join("")}</ul>`
     : `<p class="note">Уведомлений пока нет.</p>`}
     <div class="tg-row" id="tg-row"><span class="note">Telegram…</span></div>`, { ok: "Закрыть", cancel: false, extra: r.unread ? `<button class="btn" value="readall">Прочитать всё</button>` : "" });
-  tgRow();
+  tgRow();                      // окно уже открыто — подгружаем строку Telegram
+  const res = await dlgDone;
   if (res === "readall") await api("POST", "/notifications/read", {});
   bellCount();
 }
@@ -940,8 +941,11 @@ $("#bell").onclick = openBell;
 async function tgRow() {
   const el = $("#tg-row");
   if (!el) return;
-  const s = await api("GET", "/telegram").catch(() => null);
-  if (!s || !s.bot) { el.innerHTML = `<span class="note">Telegram-бот ещё не настроен.</span>`; return; }
+  let s;
+  try { s = await api("GET", "/telegram"); }
+  catch (e) { el.innerHTML = `<span class="note">Не удалось узнать статус Telegram.</span><button type="button" class="btn sm" id="tg-retry">Повторить</button>`;
+    $("#tg-retry", el).onclick = tgRow; return; }
+  if (!s.bot) { el.innerHTML = `<span class="note">Telegram-бот ещё не настроен.</span>`; return; }
   el.innerHTML = s.me.linked
     ? `<span class="note">✈️ Уведомления приходят в Telegram (@${esc(s.bot)})</span><button type="button" class="btn sm" id="tg-off">Отключить Telegram</button>`
     : `<button type="button" class="btn sm" id="tg-on">✈️ Подключить Telegram</button>`;
