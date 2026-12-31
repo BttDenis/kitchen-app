@@ -18,6 +18,8 @@ const addDays = (s, n) => { const x = pd(s); x.setDate(x.getDate() + n); return 
 const today = () => iso(new Date());
 const fmt = s => { const x = pd(s); return x.getDate() + " " + MONTHS[x.getMonth()]; };
 const fmtDay = s => WD[pd(s).getDay()] + ", " + fmt(s);
+// «25 г», «1.5 порц.», «2 бокала»
+const eatenQty = (q, u) => `${q} ${u === "порц" ? "порц." : u === "бокал" ? (+q === 1 ? "бокал" : +q >= 5 ? "бокалов" : "бокала") : u}`;
 const num = v => v == null || v === "" ? "" : isNaN(+v) ? String(v) : (Number.isInteger(+v) ? String(+v) : String(Math.round(+v * 10) / 10));
 
 const S = { cats: [], icons: {}, stock: [], plan: [], recipes: [], shop: null, people: [], person: null,
@@ -766,7 +768,7 @@ function renderNutr(p, rows) {
         <span>${esc(fmtDay(d))}${d === today() ? " · сегодня" : ""}</span>
         <button class="btn icon sm ghost" id="d-next" aria-label="Следующий день">›</button></h3>
       <div class="ngrid">${NUTR.map(([k, l, u]) => `<div><b>${l}</b>${bar(day[k], p[k], u)}</div>`).join("")}</div>
-      <div style="margin-top:10px">${dayRows.length ? dayRows.map(r => `<div class="intake"><div class="nm">${esc(r.what)}${r.servings ? ` <span class="note">· ${esc(r.servings)} порц.</span>` : ""}${r.auto ? ` <span class="tag ok">из плана</span>` : ""}
+      <div style="margin-top:10px">${dayRows.length ? dayRows.map(r => `<div class="intake"><div class="nm">${esc(r.what)}${r.servings && r.unit ? ` <span class="note">· ${esc(eatenQty(r.servings, r.unit))}</span>` : ""}${r.from_plan ? ` <span class="tag ok">из плана</span>` : ""}
           <div class="note">${r.kcal != null ? num(r.kcal) + " ккал · Б " + num(r.p) + " · Ж " + num(r.f) + " · У " + num(r.c) : "без КБЖУ"}</div></div>
           <button class="btn icon sm ghost" data-di="${r.id}" aria-label="Удалить">✕</button></div>`).join("") : `<div class="note">За этот день ничего не записано. Блюда из плана добавляются сами, когда нажимаешь «Приготовили».</div>`}</div>
       <div class="acts" style="margin-top:10px"><button class="btn sm pri" id="eat">🍽 Съели / выпили</button>

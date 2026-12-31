@@ -794,8 +794,8 @@ def _auto_intake(conn, plan, recipe, event_id: int, split: dict | None) -> list[
             continue
         k = lambda col: None if recipe[col] is None else round(recipe[col] * serv, 1)  # noqa: E731
         conn.execute(
-            "INSERT INTO intake(person_id, date, what, plan_id, event_id, servings, kcal, protein, fat, carbs, fiber)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO intake(person_id, date, what, plan_id, event_id, servings, unit, kcal, protein, fat, carbs, fiber)"
+            " VALUES (?,?,?,?,?,?,'порц',?,?,?,?,?)",
             (pid, plan["date"], recipe["name"], plan["id"], event_id, serv, k("kcal_portion"), k("protein_portion"),
              k("fat_portion"), k("carbs_portion"), k("fiber_portion")))
         out.append({"person": names[pid], "servings": fmt_qty(serv), "kcal": k("kcal_portion")})

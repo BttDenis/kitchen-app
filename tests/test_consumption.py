@@ -73,3 +73,24 @@ def test_recipe_portion_deducts_scaled(home):
     d.upsert_recipe(home, "Сырная тарелка", 2, [{"name": "Сыр", "qty": 100, "unit": "г"}])
     r = cs.log_consumption(home, "recipe", "Сырная тарелка", "Денис", 1)
     assert qty(home, "Сыр") == 150 and r["deducted"] == [{"name": "Сыр", "qty": 50, "unit": "г"}]
+
+
+def test_intake_keeps_its_unit(home):
+    cs.log_consumption(home, "product", "Сыр", "оба", 50, "г")
+    cs.log_consumption(home, "cocktail", "Бьянко-тоник", "Денис", 2)
+    cs.log_consumption(home, "food", "Чай с мёдом", "Денис", nutrition={"kcal": 38})
+    cs.log_consumption(home, "food", "Пицца", "Денис", 2, nutrition={"kcal": 900})
+    got = [tuple(r) for r in home.execute("SELECT what, servings, unit FROM intake WHERE person_id=1 ORDER BY id")]
+    assert got == [("Сыр", 25, "г"), ("Бьянко-тоник", 2, "бокал"), ("Чай с мёдом", 1, None), ("Пицца", 2, "порц")]
+
+
+def test_migration_fills_units_of_old_rows(home):
+    from pathlib import Path
+    cs.log_consumption(home, "product", "Сыр", "оба", 50, "г")
+    cs.log_consumption(home, "product", "Сыр", "Денис", 0.05, "кг")      # списано 50 г, записано 0.05 — единица неизвестна
+    cs.log_consumption(home, "cocktail", "Бьянко-тоник", "Денис", 1)
+    cs.log_consumption(home, "food", "Чай", "Денис", nutrition={"kcal": 38})
+    sql = (Path(__file__).parent.parent / "migrations/020_intake_unit.sql").read_text(encoding="utf-8")
+    home.execute("ALTER TABLE intake DROP COLUMN unit")
+    home.executescript(sql)
+    assert [r[0] for r in home.execute("SELECT unit FROM intake ORDER BY id")] == ["г", "г", None, "бокал", None]

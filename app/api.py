@@ -546,9 +546,9 @@ def nutrition(person_id: int, from_: str = Query(..., alias="from"), to: str = Q
     def fn(conn):
         rows = conn.execute("SELECT * FROM intake WHERE person_id=? AND date BETWEEN ? AND ? ORDER BY date, id",
                             (person_id, from_, to)).fetchall()
-        return [{"id": r["id"], "date": r["date"], "what": r["what"], "servings": fmt_qty(r["servings"]),
+        return [{"id": r["id"], "date": r["date"], "what": r["what"], "servings": fmt_qty(r["servings"]), "unit": r["unit"],
                  "kcal": r["kcal"], "p": r["protein"], "f": r["fat"], "c": r["carbs"], "fiber": r["fiber"],
-                 "auto": r["event_id"] is not None} for r in rows]
+                 "from_plan": r["plan_id"] is not None} for r in rows]
     return call(fn)
 
 

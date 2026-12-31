@@ -171,6 +171,7 @@ def log_consumption(conn, item_type: str, item, persons=None, amount: float | No
         if not nut:
             raise ValueError("Для незнакомой еды нужно КБЖУ (nutrition)")
         amt = amt or 1.0
+        unit = unit or ("порц" if amt != 1 else None)    # «1 порц» ничего не добавляет к названию
 
     lines, done, skipped, check = _deduct(conn, needs)
     eid = create_event(conn, "cooked", day, lines, src, created_by, note=what)
@@ -188,9 +189,9 @@ def log_consumption(conn, item_type: str, item, persons=None, amount: float | No
         else:
             vals = {}
         conn.execute(
-            "INSERT INTO intake(person_id, date, what, event_id, servings, kcal, protein, fat, carbs, fiber)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (person, day, what, eid, round(part, 3), vals.get("kcal"), vals.get("protein"), vals.get("fat"),
+            "INSERT INTO intake(person_id, date, what, event_id, servings, unit, kcal, protein, fat, carbs, fiber)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (person, day, what, eid, round(part, 3), unit, vals.get("kcal"), vals.get("protein"), vals.get("fat"),
              vals.get("carbs"), vals.get("fiber")))
         intake.append({"person": names[person], "amount": fmt_qty(part), "unit": unit, **vals})
     return {"event_id": eid, "what": what, "type": t, "date": day, "stock_deduction": deduct,

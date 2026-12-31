@@ -62,7 +62,7 @@ def test_plan_cook_writes_intake_and_undo(c):
     r = c.post(f"/api/plan/{p['plan_id']}/cook", json={"split": {"1": 1.5, "2": 0.5}}).json()
     assert {x["person"]: x["servings"] for x in r["intake"]} == {"Денис": 1.5, "Лана": 0.5}
     n = c.get(f"/api/nutrition/1?from={TODAY}&to={TODAY}").json()
-    assert n[0]["kcal"] == 960 and n[0]["auto"] is True          # 640 ккал × 1.5
+    assert n[0]["kcal"] == 960 and n[0]["from_plan"] is True and n[0]["unit"] == "порц"     # 640 ккал × 1.5
     item = next(x for x in c.get("/api/plan").json() if x["plan_id"] == p["plan_id"])
     assert item["status"] == "cooked" and item["event_id"] == r["event_id"]
     c.post(f"/api/events/{r['event_id']}/undo")
@@ -114,7 +114,7 @@ def test_people_and_manual_intake(c):
     assert people[1]["name"] == "Аня" and people[1]["kcal"] == 1800
     r = c.post("/api/intake", json={"person_id": 2, "date": TODAY, "what": "Яблоко", "kcal": 80}).json()
     rows = c.get(f"/api/nutrition/2?from={TODAY}&to={TODAY}").json()
-    assert rows[0]["what"] == "Яблоко" and rows[0]["auto"] is False
+    assert rows[0]["what"] == "Яблоко" and rows[0]["from_plan"] is False
     c.delete(f"/api/intake/{r['intake_id']}")
     assert c.get(f"/api/nutrition/2?from={TODAY}&to={TODAY}").json() == []
 
