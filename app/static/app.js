@@ -210,11 +210,12 @@ async function stockAction(act, name) {
         ${Object.entries(DEFROST).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join("")}</select></label>
       ${i.presence ? `<label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="frozenall" ${i.frozen ? "checked" : ""}> ❄️ В морозилке</label>` : ""}
     </div>`, {
-    extra: `<button class="btn" value="out">Закончилось</button>${i.low ? "" : `<button class="btn" value="low">Заканчивается</button>`}<button class="btn" value="waste">Выбросили</button>`,
+    extra: `<button class="btn" value="out">Закончилось</button>${i.low ? "" : `<button class="btn" value="low">Заканчивается</button>`}<button class="btn" value="shop">＋ В покупки</button><button class="btn" value="waste">Выбросили</button>`,
   });
   if (!res || res === "cancel") return;
   let r;
   if (res === "out") r = await api("POST", "/products/out", { product: name });
+  else if (res === "shop") { await api("POST", "/shopping/extra", { name }); toast(`${name}: добавлено в «Покупки»`); counters().catch(() => {}); }
   else if (res === "low") { await api("POST", "/products/low", { product: name, value: true }); toast(`${name}: заканчивается — добавлено в «Покупки»`); }
   else if (res === "waste") r = await api("POST", "/stock/adjust", { product: name, delta: -(+i.qty), kind: "waste", reason: "выбросили" });
   else {
@@ -469,28 +470,30 @@ async function loadShop() {
 function renderShop() {
   const el = $("#shop"), sh = S.shop;
   const items = sh.items.map(i => ({ ...i, key: "i:" + i.name })).concat(sh.extra.map(x => ({ ...x, key: "x:" + x.id, extra: true })));
-  const todo = items.filter(i => !i.checked), done = items.filter(i => i.checked);
+  const todo = items;
   $("#c-shop").textContent = todo.length || "";
   const amount = i => i.qty != null && i.qty !== "" ? `${esc(num(i.qty))} ${esc(i.unit || "")}` : (i.need ? esc(i.need) : "");
-  const li = i => `<li class="${i.checked ? "done" : ""}"><label><input type="checkbox" data-k="${esc(i.key)}" ${i.checked ? "checked" : ""}>
+  const isStaple = i => !i.extra && !i.for?.length && i.note;
+  const groups = [["🔁 Закончилось / заканчивается", todo.filter(isStaple)],
+    ["🍳 Для блюд из плана", todo.filter(i => !i.extra && !isStaple(i))], ["✍️ Добавлено вручную", todo.filter(i => i.extra)]]
+    .filter(([, arr]) => arr.length);
+  const li = i => `<li><label><input type="checkbox" data-k="${esc(i.key)}" data-n="${esc(i.name)}" aria-label="Куплено: ${esc(i.name)}">
       <div style="flex:1;min-width:0"><div class="nm"><b>${esc(i.name)}</b>${amount(i) ? ` <span class="q">— ${amount(i)}</span>` : ""}${i.note ? ` <span class="tag out">${esc(i.note)}</span>` : ""}</div>
       ${i.for?.length ? `<div class="for">${i.for.map(f => esc(fmt(f.slice(0, 10)) + " · " + f.slice(11))).join("; ")}</div>` : i.extra ? `<div class="for">добавлено вручную</div>` : ""}</div></label>
       ${i.extra ? `<button class="btn icon sm ghost" data-del="${i.id}" aria-label="Удалить">✕</button>` : ""}</li>`;
   el.innerHTML = `<div class="toolbar"><div class="chips" style="width:auto">${[3, 7, 14].map(d => `<button class="chip ${d === S.shopDays ? "on" : ""}" data-d="${d}">на ${d} дн.</button>`).join("")}</div>
       <span class="note">${esc(fmt(sh.from))} – ${esc(fmt(sh.to))}</span></div>
-    <form id="extra-form" class="toolbar" autocomplete="off"><input name="name" placeholder="Добавить в список…" required style="flex:1;min-width:160px" aria-label="Что купить">
-      <input name="qty" placeholder="сколько" style="width:110px" aria-label="Сколько"><button class="btn pri">＋</button></form>
-    ${todo.length ? `<div class="card shop"><ul>${todo.map(li).join("")}</ul></div>` : `<div class="empty">Всё куплено 🎉</div>`}
-    ${done.length ? `<details class="card shop" style="margin-top:12px"><summary class="note" style="cursor:pointer;min-height:36px">Куплено: ${done.length} — сняла галочку по ошибке? Верни отсюда</summary><ul style="margin-top:8px">${done.map(li).join("")}</ul></details>` : ""}
-    <p class="note">Список = ингредиенты плана на выбранные дни минус то, что есть дома, плюс добавленное вручную. Галочки хранятся на сервере и видны на всех устройствах.</p>`;
+    <form id="extra-form" class="toolbar" autocomplete="off"><input name="name" placeholder="＋ В покупки: что купить…" required style="flex:1;min-width:160px" aria-label="Что купить">
+      <input name="qty" placeholder="сколько" style="width:110px" aria-label="Сколько"><button class="btn pri" aria-label="Добавить в покупки">＋</button></form>
+    ${todo.length ? groups.map(([t, arr]) => `<h2>${t} <span class="note">${arr.length}</span></h2><div class="card shop"><ul>${arr.map(li).join("")}</ul></div>`).join("") : `<div class="empty">Всё куплено 🎉</div>`}
+    <p class="note">Список = закончившиеся базовые продукты + ингредиенты плана на выбранные дни минус то, что есть дома + добавленное вручную. Отметил галочкой — пункт уходит из списка (несколько секунд можно «Отменить»). Если продукт снова закончится или понадобится после того, как внесён чек, он появится заново.</p>`;
   $$("[data-d]", el).forEach(b => b.onclick = () => { S.shopDays = +b.dataset.d; loadShop(); });
   $$("input[data-k]", el).forEach(c => c.onchange = async () => {
-    const [kind, ...rest] = c.dataset.k.split(":"), key = rest.join(":");
-    if (kind === "i") await api("POST", "/shopping/check", { name: key, checked: c.checked });
-    else await api("POST", `/shopping/extra/${key}`, { checked: c.checked });
-    const it = items.find(x => x.key === c.dataset.k);
-    (it.extra ? sh.extra.find(x => "x:" + x.id === it.key) : sh.items.find(x => x.name === key)).checked = c.checked;
-    renderShop();
+    if (!c.checked) return;
+    c.closest("li").style.opacity = ".4";
+    const name = c.dataset.n, r = await api("POST", "/shopping/bought", { name });
+    await loadShop();
+    toast(`Куплено: ${name}`, async () => { await api("POST", "/shopping/undo", r.undo); loadShop(); });
   });
   $$("[data-del]", el).forEach(b => b.onclick = async () => { await api("DELETE", `/shopping/extra/${b.dataset.del}`); loadShop(); });
   $("#extra-form", el).onsubmit = async e => {
@@ -1058,8 +1061,8 @@ document.addEventListener("click", async e => {
 /** Счётчики на остальных вкладках. */
 async function counters() {
   bellCount().catch(() => {});
-  const [shop, plan] = (await Promise.all(["/shopping?days=7", "/plan?days_back=0&days_ahead=60"].map(getText))).map(x => JSON.parse(x));
-  if (currentTab() !== "shop") $("#c-shop").textContent = [...shop.items, ...shop.extra].filter(i => !i.checked).length || "";
+  const [shop, plan] = (await Promise.all([`/shopping?days=${S.shopDays}`, "/plan?days_back=0&days_ahead=60"].map(getText))).map(x => JSON.parse(x));
+  if (currentTab() !== "shop") $("#c-shop").textContent = shop.todo || "";
   if (currentTab() !== "plan") $("#c-plan").textContent = plan.filter(x => x.status === "planned").length || "";
 }
 counters().catch(() => {});

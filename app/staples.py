@@ -74,13 +74,16 @@ def mark_out(conn, product: str, created_by: str | None = None) -> dict:
     p = d.product_by_name(conn, product)
     r = d.adjust_stock(conn, p["name"], qty=0, reason="закончилось", created_by=created_by)
     conn.execute("UPDATE products SET low=0 WHERE id=?", (p["id"],))
-    return {**r, "in_shopping": bool(p["staple"]) or None}
+    d.clear_shopping_check(conn, p["name"])        # снова нужен — старая галочка «куплено» не должна прятать
+    return {**r, "in_shopping": True}
 
 
 def mark_low(conn, product: str, low: bool = True) -> dict:
     """Заканчивается: продукт ещё есть, но пора купить — попадает в «Покупки»."""
     p = d.product_by_name(conn, product)
     conn.execute("UPDATE products SET low=? WHERE id=?", (int(bool(low)), p["id"]))
+    if low:
+        d.clear_shopping_check(conn, p["name"])
     return {"name": p["name"], "low": bool(low)}
 
 

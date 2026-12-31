@@ -522,8 +522,36 @@ def undo_event(event_id: int) -> Any:
 
 @mcp.tool()
 def get_shopping_list(days: int = 7) -> Any:
-    """Список покупок: ингредиенты плана на ближайшие days дней минус запасы + доп. пункты (extra)."""
-    return _run(domain.shopping_list, days)
+    """Список покупок ровно как во вкладке «Покупки»: ингредиенты плана на ближайшие days дней минус запасы,
+    базовые «закончилось/заканчивается» (note, for пустой) + разовые пункты (extra, с id). todo — сколько пунктов.
+    Отмеченное «куплено» в список не входит (pending_bought — что спрятано до чека)."""
+    return _run(domain.shopping_view, days)
+
+
+@mcp.tool()
+def add_shopping_item(name: str, qty: str | None = None, unit: str | None = None, note: str | None = None) -> Any:
+    """Разовый пункт в «Покупки» (не нужен для плана и не базовый): «Свечи», «Мандарины 2–3 шт» и т.п."""
+    return _run(domain.add_shopping_item, name, qty, unit, note, "mcp")
+
+
+@mcp.tool()
+def mark_bought(name: str) -> Any:
+    """«Куплено» — то же, что галочка в приложении: пункт сразу уходит из «Покупок». Разовый удаляется;
+    базовый ждёт чек (вернётся, если снова «закончилось/заканчивается»); для блюда — до чека/ревизии, максимум
+    3 дня. Запасы НЕ меняет (их обновляет add_purchase из чека). Вернуть — undo_bought(undo)."""
+    return _run(domain.mark_bought, name)
+
+
+@mcp.tool()
+def undo_bought(undo: dict) -> Any:
+    """Вернуть пункт в «Покупки» после ошибочного mark_bought (передай его поле undo)."""
+    return _run(domain.undo_bought, undo)
+
+
+@mcp.tool()
+def remove_shopping_item(item: str) -> Any:
+    """Убрать разовый пункт из «Покупок» (id из get_shopping_list.extra или название)."""
+    return _run(domain.remove_shopping_item, item)
 
 
 @mcp.tool()

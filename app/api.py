@@ -432,18 +432,7 @@ def queue_plan(item_id: int, q: QueuePlan):
 
 @router.get("/shopping")
 def shopping(days: int = 7):
-    def fn(conn):
-        conn.execute("DELETE FROM shopping_checks WHERE checked_at < datetime('now', '-30 days')")
-        sl = domain.shopping_list(conn, days)
-        checked = {r[0] for r in conn.execute("SELECT name FROM shopping_checks")}
-        for it in sl["items"]:
-            it["checked"] = it["name"] in checked
-        sl["extra"] = [{"id": r["id"], "name": r["name"], "qty": r["qty_text"] or fmt_qty(r["qty"]),
-                        "unit": r["unit"], "checked": bool(r["done"])}
-                       for r in conn.execute("SELECT * FROM shopping_extra WHERE done=0 OR"
-                                             " created_at > datetime('now','-7 days') ORDER BY done, id")]
-        return sl
-    return call(fn)
+    return call(domain.shopping_view, days)
 
 
 class Check(BaseModel):
@@ -451,47 +440,30 @@ class Check(BaseModel):
     checked: bool
 
 
-@router.post("/shopping/check")
-def shopping_check(c: Check):
-    def fn(conn):
-        if c.checked:
-            conn.execute("INSERT OR REPLACE INTO shopping_checks(name) VALUES (?)", (c.name,))
-        else:
-            conn.execute("DELETE FROM shopping_checks WHERE name=?", (c.name,))
-        return {"ok": True}
-    return call(fn)
+class Bought(BaseModel):
+    name: str
+
+
+@router.post("/shopping/bought")
+def shopping_bought(b: Bought):
+    return call(domain.mark_bought, b.name)
+
+
+@router.post("/shopping/undo")
+def shopping_undo(u: dict):
+    return call(domain.undo_bought, u)
 
 
 class Extra(BaseModel):
     name: str
     qty: str | None = None
     unit: str | None = None
+    note: str | None = None
 
 
 @router.post("/shopping/extra")
-def shopping_extra_add(x: Extra):
-    def fn(conn):
-        if not x.name.strip():
-            raise ValueError("Пустое название")
-        from .units import parse_qty
-        p = domain.find_product(conn, x.name)
-        eid = conn.execute("INSERT INTO shopping_extra(name, product_id, qty, qty_text, unit) VALUES (?,?,?,?,?)",
-                           (x.name.strip(), p["id"] if p else None, parse_qty(x.qty), x.qty or None,
-                            x.unit or None)).lastrowid
-        return {"id": eid}
-    return call(fn)
-
-
-class ExtraDone(BaseModel):
-    checked: bool
-
-
-@router.post("/shopping/extra/{extra_id}")
-def shopping_extra_done(extra_id: int, d: ExtraDone):
-    def fn(conn):
-        conn.execute("UPDATE shopping_extra SET done=? WHERE id=?", (int(d.checked), extra_id))
-        return {"ok": True}
-    return call(fn)
+def shopping_extra_add(x: Extra, x_kitchen_user: str | None = Header(None)):
+    return call(domain.add_shopping_item, x.name, x.qty, x.unit, x.note, _login(x_kitchen_user))
 
 
 @router.delete("/shopping/extra/{extra_id}")

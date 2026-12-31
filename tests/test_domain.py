@@ -103,7 +103,7 @@ def test_shopping_list(kitchen):
     assert items["Бекон"]["qty"] == 250 and items["Бекон"]["unit"] == "г"
     assert "Соль" not in items                     # presence, есть
     assert items["Пармезан"]["need"] == "пара горстей"
-    assert sl["extra"] == [{"name": "Панко", "qty": "1 пачка"}]
+    assert [{k: v for k, v in x.items() if k != "id"} for x in sl["extra"]] == [{"name": "Панко", "qty": "1 пачка"}]
 
 
 def test_shopping_list_flags(kitchen):

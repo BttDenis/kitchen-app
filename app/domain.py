@@ -512,6 +512,7 @@ def set_defrost_mode(conn, product: str, mode: str | None, days: int | None = No
 def recompute_stock(conn, product_id: int, confidence: str | None = None,
                     expires: str | None = None, spoils_soon: bool | None = None) -> None:
     """Пересчитывает кэш stock для продукта из событий."""
+    conn.execute("DELETE FROM shopping_checks WHERE name=(SELECT name FROM products WHERE id=?)", (product_id,))
     p = conn.execute("SELECT unit FROM products WHERE id=?", (product_id,)).fetchone()
     qty = current_qty(conn, product_id)
     other_units = conn.execute(
@@ -1333,11 +1334,104 @@ def shopping_list(conn, days: int = 7, today: date | None = None) -> dict:
     from . import staples           # базовые: закончились / «заканчивается» — в покупки и без плана
     have_names = {i["name"] for i in items}
     items += [s for s in staples.shopping_items(conn) if s["name"] not in have_names]
-    extra = [{"name": r["name"], **({"qty": r["qty_text"] or fmt_qty(r["qty"])} if (r["qty_text"] or r["qty"]) else {}),
-              **({"unit": r["unit"]} if r["unit"] else {})}
+    extra = [{"id": r["id"], "name": r["name"],
+              **({"qty": r["qty_text"] or fmt_qty(r["qty"])} if (r["qty_text"] or r["qty"]) else {}),
+              **({"unit": r["unit"]} if r["unit"] else {}), **({"note": r["note"]} if r["note"] else {})}
              for r in conn.execute("SELECT * FROM shopping_extra WHERE done=0 ORDER BY id")]
     return {"from": today.isoformat(), "to": end.isoformat(), "items": sorted(items, key=lambda x: x["name"]),
             "extra": extra}
+
+
+def clear_shopping_check(conn, *names: str) -> None:
+    for n in names:
+        if n:
+            conn.execute("DELETE FROM shopping_checks WHERE name=?", (n,))
+
+
+PENDING_PLAN_DAYS = 3   # «куплено» для блюда: прячем, пока чек не внесён, но не дольше 3 дней
+
+
+def shopping_view(conn, days: int = 7, today: date | None = None) -> dict:
+    """Ровно то, что во вкладке «Покупки»: что ещё купить. Отмеченное «куплено» в список не входит
+    (pending_bought — для отладки: что спрятано и с какого момента). todo — сколько пунктов."""
+    conn.execute("DELETE FROM shopping_checks WHERE kind='plan' AND checked_at < datetime('now', ?)",
+                 (f"-{PENDING_PLAN_DAYS} days",))
+    sl = shopping_list(conn, days, today)
+    pend = {r["name"]: r for r in conn.execute("SELECT * FROM shopping_checks")}
+    sl["pending_bought"] = [{"name": i["name"], "at": pend[i["name"]]["checked_at"], "kind": pend[i["name"]]["kind"]}
+                            for i in sl["items"] if i["name"] in pend]
+    sl["items"] = [i for i in sl["items"] if i["name"] not in pend]
+    sl["todo"] = len(sl["items"]) + len(sl["extra"])
+    return sl
+
+
+def mark_bought(conn, name: str) -> dict:
+    """Галочка «куплено»: пункт сразу уходит из «Покупок». Разовый — удаляется; базовый — снимается
+    «заканчивается» и он ждёт чек (вернётся, только если снова отметят «закончилось/заканчивается»);
+    для блюда — прячется до события запасов по продукту или на 3 дня. Запасы не меняет.
+    Возвращает undo — передай в undo_bought, чтобы вернуть."""
+    key = norm_name(name)
+    sl = shopping_list(conn, 14)
+    x = next((e for e in sl["extra"] if norm_name(e["name"]) == key), None)
+    item = None if x else next((i for i in sl["items"] if norm_name(i["name"]) == key), None)
+    if x:
+        r = conn.execute("SELECT * FROM shopping_extra WHERE id=?", (x["id"],)).fetchone()
+        conn.execute("DELETE FROM shopping_extra WHERE id=?", (x["id"],))
+        return {"name": r["name"], "removed": True,
+                "undo": {"extra": {"name": r["name"], "qty": r["qty_text"], "unit": r["unit"], "note": r["note"]}}}
+    if not item:
+        raise NotFound(f"В «Покупках» нет пункта: {name}")
+    staple = not item.get("for") and bool(item.get("note"))
+    p = find_product(conn, item["name"])
+    was_low = bool(p and p["low"])
+    if was_low:
+        conn.execute("UPDATE products SET low=0 WHERE id=?", (p["id"],))
+    conn.execute("INSERT OR REPLACE INTO shopping_checks(name, kind) VALUES (?,?)",
+                 (item["name"], "staple" if staple else "plan"))
+    return {"name": item["name"],
+            "hidden_until": "чек/ревизия или снова «закончилось»" if staple else "чек/ревизия, максимум 3 дня",
+            "undo": {"name": item["name"], "low": was_low}}
+
+
+def undo_bought(conn, undo: dict) -> dict:
+    """Вернуть пункт, отмеченный «куплено» по ошибке (undo из mark_bought)."""
+    if undo.get("extra"):
+        e = undo["extra"]
+        return add_shopping_item(conn, e["name"], e.get("qty"), e.get("unit"), e.get("note"))
+    clear_shopping_check(conn, undo["name"])
+    if undo.get("low"):
+        p = find_product(conn, undo["name"])
+        if p:
+            conn.execute("UPDATE products SET low=1 WHERE id=?", (p["id"],))
+    return {"name": undo["name"], "restored": True}
+
+
+def add_shopping_item(conn, name: str, qty=None, unit: str | None = None, note: str | None = None,
+                      created_by: str | None = None) -> dict:
+    """Разовый пункт в «Покупки» (без плана и без продукта-базового)."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Пустое название")
+    p = find_product(conn, name)
+    qty_text = None if qty in (None, "") else str(qty).strip()
+    eid = conn.execute("INSERT INTO shopping_extra(name, product_id, qty, qty_text, unit, note, created_by)"
+                       " VALUES (?,?,?,?,?,?,?)", (name, p["id"] if p else None, parse_qty(qty_text), qty_text,
+                                                   (unit or "").strip() or None, (note or "").strip() or None,
+                                                   created_by)).lastrowid
+    return {"id": eid, "name": name}
+
+
+def remove_shopping_item(conn, item) -> dict:
+    """Убрать разовый пункт (id или название)."""
+    s = str(item).strip()
+    r = conn.execute("SELECT * FROM shopping_extra WHERE id=?", (int(s),)).fetchone() if s.isdigit() else None
+    if r is None:
+        r = next((x for x in conn.execute("SELECT * FROM shopping_extra WHERE done=0 ORDER BY id DESC")
+                  if norm_name(x["name"]) == norm_name(s)), None)
+    if r is None:
+        raise NotFound(f"Нет такого разового пункта: {item}")
+    conn.execute("DELETE FROM shopping_extra WHERE id=?", (r["id"],))
+    return {"removed": r["name"], "id": r["id"]}
 
 
 # ---------------------------------------------------------------- питание

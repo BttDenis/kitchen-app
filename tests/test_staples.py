@@ -63,3 +63,30 @@ def test_marked_out_without_history_goes_to_shopping(conn):
     assert "Яйца" in names(d.shopping_list(conn, 7, date(2026, 12, 28))["items"])
     d.create_product(conn, "Сыр", "г", "Сыры")
     assert "Сыр" not in names(d.shopping_list(conn, 7, date(2026, 12, 28))["items"])
+
+
+def test_bought_hides_until_stock_event_or_out_again(conn):
+    setup(conn)
+    st.mark_low(conn, "Оливковое масло")
+    st.mark_out(conn, "Мёд")
+    v = lambda: d.shopping_view(conn, 7, date(2026, 12, 28))  # noqa: E731
+    assert [i["name"] for i in v()["items"]] == ["Мёд", "Оливковое масло"] and v()["todo"] == 2
+    d.mark_bought(conn, "мёд")
+    r = d.mark_bought(conn, "Оливковое масло")
+    assert v()["items"] == [] and [p["name"] for p in v()["pending_bought"]] == ["Мёд"]
+    assert d.product_by_name(conn, "Оливковое масло")["low"] == 0
+    d.undo_bought(conn, r["undo"])                                   # по ошибке — вернули, «заканчивается» снова
+    assert [i["name"] for i in v()["items"]] == ["Оливковое масло"]
+    st.mark_out(conn, "Мёд")                                         # снова закончился — снова в списке
+    assert "Мёд" in [i["name"] for i in v()["items"]]
+    d.mark_bought(conn, "Мёд")
+    d.add_purchase(conn, "rewe", "2026-12-28", [{"name": "Мёд", "qty": 1, "unit": "шт"}])  # чек пришёл
+    assert conn.execute("SELECT count(*) FROM shopping_checks WHERE name='Мёд'").fetchone()[0] == 0
+
+
+def test_shopping_items_add_remove(conn):
+    r = d.add_shopping_item(conn, "Свечи", "2", "шт", "на стол")
+    v = d.shopping_view(conn, 7, date(2026, 12, 28))
+    assert v["extra"][0]["note"] == "на стол" and v["todo"] == 1
+    d.remove_shopping_item(conn, "свечи")
+    assert d.shopping_view(conn, 7, date(2026, 12, 28))["extra"] == [] and r["id"]

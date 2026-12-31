@@ -89,19 +89,23 @@ def test_plan_skip_move_delete(c):
     assert not any(x["plan_id"] == pid for x in c.get("/api/plan").json())
 
 
-def test_shopping_checks_and_extra(c):
+def test_shopping_bought_and_extra(c):
     c.post("/api/plan", json={"date": TODAY, "recipe": "Карбонара с салатом"})
     sl = c.get("/api/shopping?days=7").json()
     name = next(i["name"] for i in sl["items"] if i["name"].startswith("Бекон"))
-    c.post("/api/shopping/check", json={"name": name, "checked": True})
+    r = c.post("/api/shopping/bought", json={"name": name}).json()
     sl = c.get("/api/shopping?days=7").json()
-    assert next(i for i in sl["items"] if i["name"] == name)["checked"] is True
+    assert not any(i["name"] == name for i in sl["items"]) and sl["pending_bought"][0]["name"] == name
+    c.post("/api/shopping/undo", json=r["undo"])
+    assert any(i["name"] == name for i in c.get("/api/shopping?days=7").json()["items"])
     x = c.post("/api/shopping/extra", json={"name": "Салфетки", "qty": "2 пачки"}).json()
-    c.post(f"/api/shopping/extra/{x['id']}", json={"checked": True})
     ex = next(e for e in c.get("/api/shopping").json()["extra"] if e["id"] == x["id"])
-    assert ex["checked"] is True and ex["qty"] == "2 пачки"
-    c.delete(f"/api/shopping/extra/{x['id']}")
-    assert not any(e["id"] == x["id"] for e in c.get("/api/shopping").json()["extra"])
+    assert ex["qty"] == "2 пачки"
+    r = c.post("/api/shopping/bought", json={"name": "салфетки"}).json()
+    names = lambda: [e["name"] for e in c.get("/api/shopping").json()["extra"]]  # noqa: E731
+    assert r["removed"] and "Салфетки" not in names()
+    c.post("/api/shopping/undo", json=r["undo"])
+    assert "Салфетки" in names()
 
 
 def test_people_and_manual_intake(c):
