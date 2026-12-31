@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from . import cocktails, consumption, db, domain, holidays, notifications, staples, telegram
+from . import cocktails, consumption, db, dogs, domain, holidays, notifications, staples, telegram
 from .units import fmt_qty, norm_name
 
 
@@ -643,6 +643,23 @@ def product_out(x: ProductFlag, x_kitchen_user: str | None = Header(None)):
 @router.get("/staples")
 def staples_list():
     return call(staples.staples)
+
+
+@router.get("/dogs")
+def dogs_status():
+    return call(dogs.status)
+
+
+class DogNorm(BaseModel):
+    dry_g: dict[str, float] | None = None
+    spread_g: float | None = None
+    meals_per_day: int | None = None
+    wet_per_meal: float | None = None
+
+
+@router.post("/dogs/norm")
+def dogs_norm(x: DogNorm):
+    return call(dogs.set_feeding, x.dry_g, x.spread_g, x.meals_per_day, x.wet_per_meal)
 
 
 @router.get("/telegram")

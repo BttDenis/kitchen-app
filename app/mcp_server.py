@@ -13,7 +13,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import cocktails, consumption, db, domain, holidays, notifications, staples, telegram
+from . import cocktails, consumption, db, dogs, domain, holidays, notifications, staples, telegram
 
 INSTRUCTIONS = (
     "Кухня Дениса: запасы продуктов, рецепты, план меню, список покупок, КБЖУ двух человек. "
@@ -25,6 +25,8 @@ INSTRUCTIONS = (
     "Если дома есть хлеб — предлагай завтраки с хлебом (тосты, бутерброды, гренки, сэндвичи). "
     "Ингредиент-часть продукта (сок/цедра лайма) — это сам продукт (Лайм); лимонный сок в бутылке — отдельный продукт. "
     "Хозтовары — не еда: только запасы и покупки. "
+    "Корм собак (get_dog_food) списывается сам каждый вечер по норме: не списывай его вручную и не спрашивай о кормлениях; "
+    "вноси только покупки (add_purchase) и сверку остатка (adjust_stock qty). "
     "Рецепты составляй под технику из списка kitchen_equipment (get_settings, есть и в suggest_from_stock). "
     "times_cooked/last_cooked у рецептов — сколько раз и когда последний раз готовили. "
     "Очередь (get_queue) — блюда в порядке, в котором их хотят готовить, без дат; это не план. "
@@ -151,7 +153,7 @@ def set_never_buy(product: str, value: bool = True) -> Any:
 def add_notification(title: str, text: str | None = None, kind: str | None = None, link: str | None = None,
                      dedupe_key: str | None = None) -> Any:
     """Уведомление в колокольчик приложения (видят оба, «прочитано» у каждого своё). kind: info | receipt |
-    stock | plan | spoil …; link — вкладка: home | plan | book | shop | bar | fest | nutr.
+    stock | plan | spoil …; link — вкладка: home | plan | book | shop | bar | fest | nutr | dogs.
     dedupe_key — если уведомление с таким ключом уже есть, новое не создаётся (duplicate=true),
     напр. "receipt:REWE-123" или "spoil:2026-12-28:молоко"."""
     return _run(notifications.add_notification, title, text, kind, link, dedupe_key, created_by="mcp")
@@ -206,6 +208,30 @@ def list_staples() -> Any:
     """Базовые продукты: остаток, state (ok | low | out | check — пора спросить «Ещё есть?»), хватает на N дней,
     с какого дня считается (since) и когда спросить (check_on)."""
     return _run(staples.staples)
+
+
+@mcp.tool()
+def get_dog_food() -> Any:
+    """Кормление собак: сколько осталось сухого корма (dry, г) и брусков паштета (wet, шт), расход в день, на сколько
+    дней хватит (days_left; days_min–days_max с учётом разброса порций). known=false — остаток ещё не вносили."""
+    return _run(dogs.status)
+
+
+@mcp.tool()
+def set_dog_feeding(dry_g: dict[str, float] | None = None, spread_g: float | None = None,
+                    meals_per_day: int | None = None, wet_per_meal: float | None = None,
+                    notify: bool | None = None, warn_days: int | None = None) -> Any:
+    """Нормы кормления: dry_g — граммы сухого на одно кормление по собакам ({"Эльза": 170}), spread_g — разброс ± на собаку,
+    wet_per_meal — брусков паштета на всех за кормление. notify — присылать «корм заканчивается», когда осталось
+    на warn_days дней или меньше; включай только по просьбе хозяев. Меняются только переданные поля."""
+    return _run(dogs.set_feeding, dry_g, spread_g, meals_per_day, wet_per_meal, notify, warn_days)
+
+
+@mcp.tool()
+def set_dog_food(product: str, kind: str | None) -> Any:
+    """Отметить продукт кормом собак: dry — сухой (единица г), wet — брусок паштета (единица шт), null — снять отметку.
+    Нужен для корма другой марки; несколько кормов одного вида складываются."""
+    return _run(dogs.set_dog_food, product, kind)
 
 
 @mcp.tool()

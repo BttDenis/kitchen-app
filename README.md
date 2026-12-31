@@ -51,7 +51,7 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - Токен лежит только на сервере в `/etc/kitchen/kitchen.env` (`KITCHEN_MCP_TOKEN`, chmod 600). В логах Caddy
   путь с токеном заменяется на `/mcp/REDACTED`, access-лог uvicorn выключен. Без токена `/mcp` отвечает 404.
 - `/mcp` не закрыт basic auth (защищён токеном), всё остальное — под basic auth.
-- Инструменты (64, list_aliases/add_alias/remove_alias/rename_product, set_product_staple/mark_out/mark_low/list_staples, telegram_status, log_consumption, set_never_buy, add_notification/list_notifications, add_found_stock, get_targets/set_targets, set_product_minor, включая list_cocktails/upsert_cocktail/cocktail_availability, list_events/get_event/add_event_dish, remove_from_plan, set_defrost, set_stock_deduction, get_queue, add_to_queue, remove_from_queue, move_in_queue, queue_to_plan, get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
+- Инструменты (67, get_dog_food/set_dog_feeding/set_dog_food, list_aliases/add_alias/remove_alias/rename_product, set_product_staple/mark_out/mark_low/list_staples, telegram_status, log_consumption, set_never_buy, add_notification/list_notifications, add_found_stock, get_targets/set_targets, set_product_minor, включая list_cocktails/upsert_cocktail/cocktail_availability, list_events/get_event/add_event_dish, remove_from_plan, set_defrost, set_stock_deduction, get_queue, add_to_queue, remove_from_queue, move_in_queue, queue_to_plan, get_settings, set_kitchen_equipment, suggest_from_stock, get_spoiling, set_shelf_days, merge_products, freeze_product, defrost_product, list_categories, add_category, set_product_category): get_stock, search_products, add_purchase, adjust_stock, list_recipes, get_recipe,
   upsert_recipe, get_plan, set_plan, mark_cooked, undo_event, get_shopping_list, get_nutrition, add_intake,
   add_insight, recent_events. Транспорт — streamable HTTP, stateless, JSON-ответы.
 - `products.pack_qty` — сколько единиц продукта в одной банке/пачке («1 банка» шпрот = 160 г).
@@ -59,6 +59,9 @@ manifest, sw.js, иконки — `scripts/make_icons.py`). REST — `app/api.py
 - «🎄 Праздник» (`app/holidays.py`, таблицы `holiday_events`, `holiday_dishes`): меню на событие по разделам, подготовка по дням, КБЖУ на человека. В покупки, запасы и план не идёт.
 - Автообновление: открытая вкладка перечитывается при возврате в приложение и раз в 30 с; новая версия оболочки подхватывается сама (поднимать `?v=` и имя кэша в sw.js).
 - Срок разморозки: `products.defrost_days` (по умолчанию накануне), `buy_frozen` — покупки сразу в морозилке.
+- «🐶 Кормление собак» (`app/dogs.py`, отдельная вкладка; остаток и нормы правятся там или через Claude): вечерняя задача сама списывает дневную норму корма (событие
+  `dogs:<дата>`), руками — только покупки и сверка остатка. Нормы и уведомления — `settings.dog_feeding`
+  (`notify` выключен; включить — MCP `set_dog_feeding(notify=true)`), корм помечен `products.dog_food` (dry | wet).
 - «Очередь» (таблица `recipe_queue`, блок в «Меню») — блюда по порядку без дат, с планом не связана.
 - `settings.stock_deduction=false` — пауза списаний: «Приготовили» пишет статус и КБЖУ, остатки не трогает.
 - Кухонная техника — `settings.kitchen_equipment`; у рецептов есть `times_cooked` / `last_cooked`.

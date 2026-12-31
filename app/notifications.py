@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 USERS = ("denis", "lana")
-LINKS = {"home", "plan", "book", "shop", "bar", "fest", "nutr"}
+LINKS = {"home", "plan", "book", "shop", "bar", "fest", "nutr", "dogs"}
 PERSON_LOGIN = {"денис": "denis", "лана": "lana"}
 
 

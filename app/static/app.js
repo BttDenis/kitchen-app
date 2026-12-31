@@ -89,7 +89,7 @@ async function undoEvent(id, after) {
 }
 
 /* ---------------- вкладки ---------------- */
-const LOADERS = { home: loadHome, plan: loadPlan, book: loadBook, shop: loadShop, bar: loadBar, fest: loadFest, nutr: loadNutr };
+const LOADERS = { home: loadHome, plan: loadPlan, book: loadBook, shop: loadShop, bar: loadBar, fest: loadFest, nutr: loadNutr, dogs: loadDogs };
 function openTab(name) {
   if (!LOADERS[name]) name = "home";
   $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
@@ -103,7 +103,7 @@ window.addEventListener("hashchange", () => openTab(location.hash.slice(1)));
 /* ================= ДОМА ================= */
 async function loadHome() {
   const [cats, stock] = await Promise.all([api("GET", "/categories"), api("GET", "/stock")]);
-  S.cats = cats; S.icons = Object.fromEntries(cats); S.stock = stock.items ?? stock;
+  S.cats = cats; S.icons = Object.fromEntries(cats); S.stock = (stock.items ?? stock).filter(i => !i.dog_food);   // корм собак — на своей вкладке
   renderHome();
 }
 
@@ -875,6 +875,58 @@ async function addIntake(p) {
 const whoami = api("GET", "/whoami").then(w => { if (w.person_id && !S.person) S.person = w.person_id; }).catch(() => {});
 openTab(location.hash.slice(1) || "home");
 
+/* ================= СОБАКИ =================
+   Расход списывает сервер (app/dogs.py) по норме. Остаток и нормы правят здесь или через Claude. */
+async function loadDogs() {
+  const d = await api("GET", "/dogs");
+  const qty = (kind, v) => kind === "dry" ? `${String(Math.round(v / 10) / 100).replace(".", ",")} кг` : `${num(v)} шт`;
+  $("#dogs").innerHTML = `<div class="grid">
+    <div class="card"><h3>🐶 Осталось корма</h3>
+      ${d.foods.map(f => `<div class="row"><div class="nm">${esc(f.label)}${f.low ? `<span class="tag soon">${+f.qty > 0 ? "заканчивается" : "закончился"}</span>` : ""}
+        <div class="note">${f.known ? `${f.days_left < 1 ? (+f.qty > 0 ? "меньше чем на день" : "нет") : `≈ на ${f.days_left} дн.`}${f.days_min != null && f.days_min !== f.days_max ? ` (${f.days_min}–${f.days_max})` : ""} · ` : ""}в день ${qty(f.kind, f.per_day)}</div></div>
+        <div class="qty-ctl"><span class="q">${f.known ? qty(f.kind, f.qty) : "не внесено"}</span><button class="btn sm" data-dog="${f.kind}">${f.known ? "Сверить" : "Внести"}</button></div></div>`).join("")}</div>
+    <div class="card"><h3>Норма за кормление <small>×${d.meals_per_day} в день</small></h3>
+      ${d.dogs.map(x => `<div class="row"><div class="nm">${esc(x.name)}</div><span class="q">${num(x.dry_g)} г${d.spread_g ? ` ± ${num(d.spread_g)}` : ""}</span></div>`).join("")}
+      <div class="row"><div class="nm">Паштет на всех</div><span class="q">${num(d.wet_per_meal)} шт</span></div>
+      <button class="btn sm" id="dog-norm" style="margin-top:8px">Изменить норму</button></div>
+    <div class="card"><h3>Последние списания</h3>
+      ${d.log.map(x => `<div class="row"><div class="nm">${esc(fmtDay(x.date))}</div><span class="q">${["dry", "wet"].filter(k => x[k]).map(k => qty(k, x[k])).join(" · ")}</span></div>`).join("")
+        || `<p class="note">Пока пусто. Списания начнутся, когда будет внесён остаток.</p>`}</div>
+  </div><p class="note">Корм списывается сам каждый вечер. Остаток и норму можно поправить здесь или через Claude.</p>`;
+  $("#dog-norm").onclick = () => dogNorm(d);
+  $$("#dogs [data-dog]").forEach(b => b.onclick = () => dogStock(d.foods.find(f => f.kind === b.dataset.dog)));
+}
+
+async function dogNorm(d) {
+  const inp = (label, name, v, attrs) => `<label>${label}<input name="${name}" type="number" min="0" required value="${esc(num(v))}" ${attrs}></label>`;
+  const res = await dialog(`<h3>Норма за кормление</h3><div class="form">
+    ${d.dogs.map((x, n) => inp(`${esc(x.name)}, сухой (г)`, "g" + n, x.dry_g, `step="any" max="2000" inputmode="decimal"`)).join("")}
+    ${inp("Разброс на собаку ± (г)", "spread", d.spread_g, `step="any" max="500" inputmode="decimal"`)}
+    ${inp("Паштет на всех (шт)", "wet", d.wet_per_meal, `step="any" max="20" inputmode="decimal"`)}
+    ${inp("Кормлений в день", "meals", d.meals_per_day, `step="1" min="1" max="6" inputmode="numeric"`).replace(`min="0" `, "")}</div>
+    <p class="note">Новая норма действует со следующего вечернего списания, прошлые дни не меняются.</p>`);
+  if (!res || typeof res === "string") return;
+  await api("POST", "/dogs/norm", { dry_g: Object.fromEntries(d.dogs.map((x, n) => [x.name, +res.get("g" + n)])),
+    spread_g: +res.get("spread"), wet_per_meal: +res.get("wet"), meals_per_day: +res.get("meals") });
+  await loadDogs();
+  toast("Норма сохранена");
+}
+
+async function dogStock(f) {
+  const dry = f.kind === "dry", k = dry ? 1000 : 1;
+  const res = await dialog(`<h3>${esc(f.label)}: сколько осталось</h3><div class="form">
+    ${f.products.map((p, n) => `<label class="full">${esc(p.name)} (${dry ? "кг" : "шт"})<input name="q${n}" type="number" step="any" min="0" inputmode="decimal" value="${f.known ? esc(+p.qty / k) : ""}"></label>`).join("")}</div>
+    <p class="note">Сегодня норма уже не спишется: введи, сколько есть сейчас.</p>`);
+  if (!res || typeof res === "string") return;
+  const undo = [];
+  for (const [n, p] of f.products.entries()) {
+    const v = res.get("q" + n);
+    if (v !== "") undo.push((await api("POST", "/stock/adjust", { product: p.name, qty: +v * k, reason: "сверка корма" })).event_id);
+  }
+  await loadDogs();
+  if (undo.length) toast(`${f.label}: остаток записан`, undo.length === 1 ? () => undoEvent(undo[0], loadDogs) : undefined);
+}
+
 /* ---------------- автообновление ----------------
    Данные меняет и Claude (через MCP), и второй телефон: перечитываем открытую вкладку при возврате в приложение
    и раз в 30 с, пока она видна. Перерисовываем, только если что-то изменилось и человек ничего не вводит. */
@@ -886,6 +938,7 @@ const PATHS = {
   bar: () => ["/cocktails"],
   fest: () => ["/holidays", ...(S.festId ? [`/holidays/${S.festId}`] : [])],
   nutr: () => ["/people", ...(S.person ? [nutrPath(S.person, S.nutrDate)] : [])],
+  dogs: () => ["/dogs"],
 };
 const getText = path => fetch("/api" + path, { credentials: "same-origin", cache: "no-store" })
   .then(r => r.ok ? r.text() : Promise.reject(new Error(r.status)));
@@ -952,7 +1005,7 @@ async function refresh() {
 }
 
 /* ---------------- уведомления (🔔) — «прочитано» у каждого логина своё ---------------- */
-const BELL_TAB = { home: "Дома", plan: "План", book: "Меню", shop: "Покупки", bar: "Коктейли", fest: "Праздник", nutr: "Питание" };
+const BELL_TAB = { home: "Дома", plan: "План", book: "Меню", shop: "Покупки", bar: "Коктейли", fest: "Праздник", nutr: "Питание", dogs: "Собаки" };
 async function bellCount() {
   const r = JSON.parse(await getText("/notifications?unread_only=true"));
   $("#c-bell").textContent = r.unread || "";

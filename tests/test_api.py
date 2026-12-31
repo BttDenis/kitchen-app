@@ -184,3 +184,13 @@ def test_notifications_api_per_login(c):
     c.post("/api/notifications/read", json={}, headers={"X-Kitchen-User": "lana"})
     assert c.get("/api/notifications", headers={"X-Kitchen-User": "lana"}).json()["unread"] == 0
     assert c.get("/api/notifications", headers={"X-Kitchen-User": "denis"}).json()["unread"] == 1
+
+
+def test_dog_norm_edit(c):
+    r = c.post("/api/dogs/norm", json={"dry_g": {"Эльза": 180, "Луна": 120}, "spread_g": 0, "meals_per_day": 3, "wet_per_meal": 0.5})
+    assert r.status_code == 200
+    s = c.get("/api/dogs").json()
+    assert [f["per_day"] for f in s["foods"]] == [900, 1.5] and s["notify"] is False
+    assert c.post("/api/dogs/norm", json={"meals_per_day": 0}).status_code == 400
+    assert c.post("/api/dogs/norm", json={"dry_g": {"Рекс": 100}}).status_code == 404
+    assert c.get("/api/dogs").json()["meals_per_day"] == 3

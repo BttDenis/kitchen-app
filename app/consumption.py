@@ -209,6 +209,6 @@ def options(conn) -> dict:
             "SELECT d.id, e.name AS ename, r.name AS rname FROM holiday_dishes d JOIN holiday_events e ON e.id=d.event_id"
             " JOIN recipes r ON r.id=d.recipe_id ORDER BY e.date DESC, d.section, d.position")],
         "products": [{"name": r["name"], "unit": r["unit"]} for r in conn.execute(
-            "SELECT p.name, p.unit FROM products p JOIN stock s ON s.product_id=p.id WHERE s.qty>0"
+            "SELECT p.name, p.unit FROM products p JOIN stock s ON s.product_id=p.id WHERE s.qty>0 AND p.dog_food IS NULL"
             " ORDER BY p.name")],
     }

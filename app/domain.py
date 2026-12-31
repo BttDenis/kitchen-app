@@ -352,6 +352,7 @@ def merge_products(conn, src: str, dst: str) -> dict:
     aliases = set(json.loads(d["aliases"] or "[]")) | set(json.loads(s["aliases"] or "[]")) | {s["name"]}
     conn.execute("UPDATE products SET aliases=? WHERE id=?",
                  (json.dumps(sorted(aliases - {d["name"]}), ensure_ascii=False), d["id"]))
+    conn.execute("UPDATE products SET dog_food=COALESCE(dog_food, ?) WHERE id=?", (s["dog_food"], d["id"]))
     conn.execute("DELETE FROM stock WHERE product_id=?", (s["id"],))
     conn.execute("DELETE FROM products WHERE id=?", (s["id"],))
     recompute_stock(conn, d["id"])
@@ -826,7 +827,7 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
     today = today or date.today()
     rows = conn.execute(
         "SELECT p.name, p.category, p.track_mode, p.defrost, p.unit AS punit, p.id AS pid, p.shelf_days, p.defrost_days, p.minor,"
-        " p.staple, p.low, p.lasts_days,"
+        " p.staple, p.low, p.lasts_days, p.dog_food,"
         " COALESCE(c.is_food, 1) AS is_food, s.qty, s.unit, s.confidence, s.spoils_soon, s.expires, s.frozen_qty"
         " FROM products p LEFT JOIN stock s ON s.product_id = p.id LEFT JOIN categories c ON c.name = p.category"
         " ORDER BY p.category, p.name"
@@ -854,6 +855,8 @@ def get_stock(conn, category: str | None = None, today: date | None = None, incl
             item["lasts_days"] = r["lasts_days"]
         if r["low"]:
             item["low"] = True
+        if r["dog_food"]:
+            item["dog_food"] = r["dog_food"]
         fz = max(0.0, min(r["frozen_qty"] or 0, r["qty"]))
         if fz > 0:
             item["frozen_qty"] = fmt_qty(fz)
