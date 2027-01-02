@@ -287,6 +287,22 @@ def set_product_minor(conn, product: str, minor: bool = True) -> dict:
     return {"name": p["name"], "minor": bool(minor)}
 
 
+def rename_recipe(conn, recipe_id: int, new_name: str) -> dict:
+    """Переименовать рецепт; id не меняется, поэтому план, очередь и праздничное меню остаются привязаны."""
+    r = conn.execute("SELECT id, name FROM recipes WHERE id=?", (int(recipe_id),)).fetchone()
+    if not r:
+        raise NotFound(f"Нет рецепта с id {recipe_id}")
+    new_name = (new_name or "").strip()
+    if not new_name:
+        raise ValueError("Пустое название")
+    other = next((x for x in conn.execute("SELECT id, name FROM recipes WHERE id<>?", (r["id"],))
+                  if norm_name(x["name"]) == norm_name(new_name)), None)
+    if other:
+        raise ValueError(f"Рецепт «{other['name']}» уже есть (id {other['id']})")
+    conn.execute("UPDATE recipes SET name=? WHERE id=?", (new_name, r["id"]))
+    return {"id": r["id"], "old_name": r["name"], "name": new_name}
+
+
 def list_aliases(conn, product: str) -> dict:
     p = product_by_name(conn, product)
     return {"name": p["name"], "aliases": json.loads(p["aliases"] or "[]")}

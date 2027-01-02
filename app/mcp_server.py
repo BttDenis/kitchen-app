@@ -373,6 +373,12 @@ def get_plan(from_date: str, to_date: str) -> Any:
 
 
 @mcp.tool()
+def rename_recipe(recipe_id: int, new_name: str) -> Any:
+    """Переименовать рецепт (id тот же — план, очередь и праздничное меню остаются на нём)."""
+    return _run(domain.rename_recipe, recipe_id, new_name)
+
+
+@mcp.tool()
 def set_plan(date: str, recipe: str, servings: float | None = None, meal: str | None = None) -> Any:
     """Поставить блюдо в план на дату (или поменять порции, если уже стоит). servings по умолчанию — порции рецепта."""
     return _run(domain.set_plan, date, recipe, servings, meal)

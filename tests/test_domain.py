@@ -223,3 +223,15 @@ def test_aliases_and_rename(conn):
     assert set(r["aliases"]) == {"Семена чиа", "Чиа"}
     with pytest.raises(ValueError):
         d.rename_product(conn, "Льняное семя", "семена чиа чёрные")
+
+
+def test_rename_recipe_keeps_plan(conn):
+    from app import domain as d
+    rid = conn.execute("SELECT id FROM recipes LIMIT 1").fetchone()
+    if rid is None:
+        conn.execute("INSERT INTO recipes(name) VALUES ('Суп')"); rid = conn.execute("SELECT id FROM recipes").fetchone()
+    rid = rid[0]
+    conn.execute("INSERT INTO plan(date, recipe_id) VALUES ('2027-01-17', ?)", (rid,))
+    r = d.rename_recipe(conn, rid, "Новое имя")
+    assert r["name"] == "Новое имя"
+    assert conn.execute("SELECT r.name FROM plan p JOIN recipes r ON r.id=p.recipe_id").fetchone()[0] == "Новое имя"
