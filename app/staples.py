@@ -75,7 +75,7 @@ def mark_out(conn, product: str, created_by: str | None = None) -> dict:
     r = d.adjust_stock(conn, p["name"], qty=0, reason="закончилось", created_by=created_by)
     conn.execute("UPDATE products SET low=0 WHERE id=?", (p["id"],))
     d.clear_shopping_check(conn, p["name"])        # снова нужен — старая галочка «куплено» не должна прятать
-    return {**r, "in_shopping": True}
+    return {**r, "in_shopping": bool(p["staple"])}
 
 
 def mark_low(conn, product: str, low: bool = True) -> dict:
@@ -105,13 +105,15 @@ def _marked_out(conn, pid: int) -> bool:
 
 
 def shopping_items(conn) -> list[dict]:
-    """Базовые, которые закончились (и когда-то были дома) или отмечены «заканчивается»."""
+    """Только базовые: закончились (и когда-то были дома или отмечены «закончилось») или «заканчивается».
+    Небазовые (колбаса, радлер…) сами в «Покупки» не попадают — их каждый раз берут разные; если нужно
+    купить — разовый пункт (add_shopping_item / «＋ В покупки»)."""
     out = []
-    for p in conn.execute("SELECT * FROM products WHERE never_buy=0").fetchall():
+    for p in conn.execute("SELECT * FROM products WHERE staple=1 AND never_buy=0").fetchall():
         q = d.current_qty(conn, p["id"])
         if p["low"] and q > 1e-9:
             out.append({"name": p["name"], "note": "заканчивается", "for": []})
-        elif q <= 1e-9 and (_marked_out(conn, p["id"]) or (p["staple"] and _restock(conn, p["id"])[0] is not None)):
+        elif q <= 1e-9 and (_marked_out(conn, p["id"]) or _restock(conn, p["id"])[0] is not None):
             out.append({"name": p["name"], "note": "закончилось", "for": []})
     return out
 

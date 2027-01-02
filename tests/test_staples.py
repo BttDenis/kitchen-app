@@ -90,3 +90,16 @@ def test_shopping_items_add_remove(conn):
     assert v["extra"][0]["note"] == "на стол" and v["todo"] == 1
     d.remove_shopping_item(conn, "свечи")
     assert d.shopping_view(conn, 7, date(2026, 12, 28))["extra"] == [] and r["id"]
+
+
+def test_non_staple_out_or_low_not_in_shopping(conn):
+    d.create_product(conn, "Колбаса Венеція", "г", "Мясо")
+    d.create_product(conn, "Радлер", "мл", "Напитки")
+    d.add_purchase(conn, "x", "2026-12-28", [{"name": "Колбаса Венеція", "qty": 300, "unit": "г"},
+                                             {"name": "Радлер", "qty": 500, "unit": "мл"}])
+    r = st.mark_out(conn, "Колбаса Венеція")
+    st.mark_low(conn, "Радлер")
+    assert r["in_shopping"] is False
+    assert d.shopping_view(conn, 7, date(2026, 12, 28))["items"] == []
+    d.add_shopping_item(conn, "Колбаса Венеція")                  # если надо купить — разовым пунктом
+    assert [x["name"] for x in d.shopping_view(conn, 7, date(2026, 12, 28))["extra"]] == ["Колбаса Венеція"]

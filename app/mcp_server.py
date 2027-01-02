@@ -193,13 +193,15 @@ def set_product_staple(product: str, staple: bool = True, lasts_days: int | None
 
 @mcp.tool()
 def mark_out(product: str) -> Any:
-    """Закончилось: остаток 0 (точно); базовый продукт попадает в «Покупки». Отмена — undo_event(event_id)."""
+    """Закончилось: остаток 0 (точно). В «Покупки» сам попадает только базовый (staple); небазовый
+    (колбаса, радлер…) — нет: если его нужно купить, add_shopping_item. Отмена — undo_event(event_id)."""
     return _run(staples.mark_out, product, created_by="mcp")
 
 
 @mcp.tool()
 def mark_low(product: str, low: bool = True) -> Any:
-    """Заканчивается (ещё есть, но пора купить) — продукт попадает в «Покупки»; покупка снимает отметку."""
+    """Заканчивается (ещё есть, но пора купить). В «Покупки» сам попадает только базовый; небазовый — через
+    add_shopping_item. Покупка снимает отметку."""
     return _run(staples.mark_low, product, low)
 
 

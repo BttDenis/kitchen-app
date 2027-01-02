@@ -211,6 +211,7 @@ async function stockAction(act, name) {
         <option value="">по умолчанию${i.defrost ? " (" + esc(i.defrost_days ? `в холодильник за ${i.defrost_days} дня` : DEFROST[i.defrost]) + ")" : ""}</option>
         ${Object.entries(DEFROST).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join("")}</select></label>
       ${i.presence ? `<label class="full" style="flex-direction:row;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" name="frozenall" ${i.frozen ? "checked" : ""}> ❄️ В морозилке</label>` : ""}
+      <p class="note full">${i.staple ? "🔁 Базовый: «Закончилось» / «Заканчивается» сами ставят его в «Покупки»." : "«Закончилось» / «Заканчивается» только меняют остаток — в «Покупки» не добавляют. Нужно купить — «＋ В покупки»."}</p>
     </div>`, {
     extra: `<button class="btn" value="out">Закончилось</button>${i.low ? "" : `<button class="btn" value="low">Заканчивается</button>`}<button class="btn" value="shop">＋ В покупки</button><button class="btn" value="waste">Выбросили</button>`,
   });
@@ -218,7 +219,8 @@ async function stockAction(act, name) {
   let r;
   if (res === "out") r = await api("POST", "/products/out", { product: name });
   else if (res === "shop") { await api("POST", "/shopping/extra", { name }); toast(`${name}: добавлено в «Покупки»`); counters().catch(() => {}); }
-  else if (res === "low") { await api("POST", "/products/low", { product: name, value: true }); toast(`${name}: заканчивается — добавлено в «Покупки»`); }
+  else if (res === "low") { await api("POST", "/products/low", { product: name, value: true });
+    toast(i.staple ? `${name}: заканчивается — добавлено в «Покупки»` : `${name}: отмечено «заканчивается». Купить — «＋ В покупки»`); }
   else if (res === "waste") r = await api("POST", "/stock/adjust", { product: name, delta: -(+i.qty), kind: "waste", reason: "выбросили" });
   else {
     const soon = res.get("soon") === "on";
